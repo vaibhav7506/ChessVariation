@@ -1,0 +1,243 @@
+import type {
+  GameReviewReport,
+  HiddenQueenPublicVariantState,
+  HiddenQueenViewerSecret,
+  PlayerView,
+} from '@hidden-queen/engine';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App.js';
+import { PieceSprite } from '../src/components/PieceSprite.js';
+import { Board } from '../src/components/Board.js';
+import { GameOverBanner } from '../src/components/GameOverBanner.js';
+import { KeyboardMoveInput } from '../src/components/KeyboardMoveInput.js';
+import { ModeSelect } from '../src/components/ModeSelect.js';
+import { ReviewPanel } from '../src/components/ReviewPanel.js';
+import { SecretSetupBanner } from '../src/components/SecretSetupOverlay.js';
+import { GameProvider, useGame } from '../src/game/GameContext.js';
+import type { EngineWorkerClient, SearchWorkerOutput } from '../src/game/workerClient.js';
+
+function Harness() {
+  const { snapshot } = useGame();
+  if (snapshot.screen === 'mode-select') {
+    return <ModeSelect />;
+  }
+  return (
+    <>
+      <PieceSprite />
+      <SecretSetupBanner />
+      <Board />
+      <GameOverBanner />
+      <ReviewPanel />
+      <KeyboardMoveInput />
+    </>
+  );
+}
+
+function createMockWorker(overrides?: {
+  searchStandard?: (
+    fen: string,
+    maxDepth: number,
+    timeLimitMs: number,
+  ) => Promise<SearchWorkerOutput>;
+  searchHiddenQueen?: (
+    view: PlayerView<HiddenQueenPublicVariantState, HiddenQueenViewerSecret>,
+    maxDepth: number,
+    timeLimitMs: number,
+    sampleCount: number,
+  ) => Promise<SearchWorkerOutput>;
+  reviewGame?: (
+    params: unknown,
+    onProgress?: (done: number, total: number) => void,
+  ) => Promise<GameReviewReport>;
+}): EngineWorkerClient {
+  return {
+    cancel: vi.fn(),
+    searchStandard:
+      overrides?.searchStandard ??
+      vi.fn().mockResolvedValue({
+        bestMoveUci: 'e7e5',
+        scoreCp: 10,
+        depth: 2,
+        nodes: 120,
+      }),
+    searchHiddenQueen:
+      overrides?.searchHiddenQueen ??
+      vi.fn().mockResolvedValue({
+        bestMoveUci: 'd7d5',
+        scoreCp: 0,
+        depth: 1,
+        nodes: 90,
+      }),
+    reviewGame:
+      overrides?.reviewGame ??
+      vi.fn().mockResolvedValue({
+        rulesetId: 'standard',
+        searchDepth: 2,
+        startFen: 'start',
+        accuracy: { w: 94.5, b: 61.2 },
+        counts: {
+          w: { best: 4, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+          b: { best: 1, good: 0, inaccuracy: 1, mistake: 0, blunder: 1 },
+        },
+        moves: [
+          {
+            ply: 1,
+            color: 'w',
+            san: 'e4',
+            uci: 'e2e4',
+            fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+            evalAfterWhiteCp: 35,
+            winProbAfterWhite: 53.2,
+            bestMoveUci: 'e2e4',
+            winProbLoss: 0,
+            classification: 'best',
+            depth: 2,
+            revealedOnThisMove: false,
+          },
+        ],
+      }),
+  } as unknown as EngineWorkerClient;
+}
+
+describe('vs Bot and Post-Game Review UI', () => {
+  it('ModeSelect exposes vs Bot controls and renders cleanly inside App', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'vs Bot' }));
+    expect(screen.getByRole('group', { name: 'Your color' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Bot difficulty' })).toBeInTheDocument();
+  });
+
+  it('plays Hidden Queen vs Bot and sends ONLY PlayerView to the worker', async () => {
+    const searchHQ = vi.fn().mockResolvedValue({
+      bestMoveUci: 'c7c5',
+      scoreCp: 0,
+      depth: 1,
+      nodes: 80,
+    });
+    const worker = createMockWorker({ searchHiddenQueen: searchHQ });
+    const user = userEvent.setup();
+
+    render(
+      <GameProvider workerClient={worker}>
+        <Harness />
+      </GameProvider>,
+    );
+
+    await user.click(screen.getByRole('radio', { name: /Hidden Queen/i }));
+    await user.click(screen.getByRole('button', { name: 'vs Bot' }));
+    await user.click(screen.getByRole('button', { name: 'Start Hidden Queen' }));
+
+    // Human (White) picks e2; bot auto-picks Black's secret pawn immediately
+    const e2 = document.querySelector<HTMLButtonElement>('[data-square="e2"]');
+    expect(e2).not.toBeNull();
+    if (e2 !== null) await user.click(e2);
+    await user.click(screen.getByRole('button', { name: 'Confirm secret pawn' }));
+
+    // Human plays e4
+    const input = screen.getByLabelText('Enter move in standard algebraic notation');
+    await user.type(input, 'e4');
+    await user.click(screen.getByRole('button', { name: 'Play' }));
+
+    await waitFor(() => {
+      expect(searchHQ).toHaveBeenCalledTimes(1);
+    });
+
+    const firstArg = searchHQ.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(firstArg['__kind']).toBe('PlayerView');
+    expect('variantState' in firstArg).toBe(false);
+  });
+
+  it('renders Hidden Queen post-game review with dual eval, depth, and notes', async () => {
+    const hqReport: GameReviewReport = {
+      rulesetId: 'hidden-queen',
+      searchDepth: 2,
+      startFen: 'start',
+      accuracy: { w: 91.0, b: 74.5 },
+      counts: {
+        w: { best: 1, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+        b: { best: 0, good: 1, inaccuracy: 0, mistake: 0, blunder: 0 },
+      },
+      moves: [
+        {
+          ply: 1,
+          color: 'w',
+          san: 'Qe5',
+          uci: 'e2e5',
+          fenAfter: 'rnbqkbnr/pppppppp/8/4Q3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+          evalAfterWhiteCp: 140,
+          beliefEvalAfterWhiteCp: 90,
+          winProbAfterWhite: 62.6,
+          bestMoveUci: 'e2e5',
+          winProbLoss: 0,
+          classification: 'best',
+          depth: 2,
+          revealedOnThisMove: true,
+        },
+      ],
+      secretNotes: [
+        {
+          color: 'w',
+          pieceId: 'w-p-e2' as never,
+          revealedAtPly: 1,
+          revealReason: 'queen-move',
+          note: 'Chose the e-pawn, revealed voluntarily via a queen move on ply 1.',
+        },
+        {
+          color: 'b',
+          pieceId: 'b-p-d7' as never,
+          revealedAtPly: null,
+          revealReason: null,
+          note: 'Chose the d-pawn. It stayed disguised as a pawn for the entire game.',
+        },
+      ],
+      revealTimingNotes: [
+        {
+          color: 'w',
+          note: 'Revealed very early (ply 1).',
+        },
+        {
+          color: 'b',
+          note: 'Never revealed — maintained deception throughout the game.',
+        },
+      ],
+    };
+
+    const worker = createMockWorker({
+      reviewGame: vi.fn().mockResolvedValue(hqReport),
+    });
+    const user = userEvent.setup();
+
+    render(
+      <GameProvider workerClient={worker}>
+        <Harness />
+      </GameProvider>,
+    );
+
+    await user.click(screen.getByRole('radio', { name: /Standard Chess/i }));
+    await user.click(screen.getByRole('button', { name: 'Start Standard Game' }));
+
+    const input = screen.getByLabelText('Enter move in standard algebraic notation');
+    const play = screen.getByRole('button', { name: 'Play' });
+    for (const san of ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#']) {
+      await user.type(input, san);
+      await user.click(play);
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Review game' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Game Review' })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/depth 2/i)).toBeInTheDocument();
+    expect(screen.getByText('91.0%')).toBeInTheDocument();
+    expect(screen.getByText('74.5%')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Truth' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Belief' })).toBeInTheDocument();
+    expect(screen.getByText(/Player belief/)).toBeInTheDocument();
+    expect(screen.getByText(/Secret Pawn Choice/i)).toBeInTheDocument();
+    expect(screen.getByText(/Reveal Timing/i)).toBeInTheDocument();
+  });
+});
