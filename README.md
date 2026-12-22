@@ -90,19 +90,36 @@ Both run off the main thread in `apps/web/src/workers/engineWorker.ts` (`~29 kB`
 
 - **Search**: iterative-deepening negamax alpha-beta with MVV-LVA & TT move ordering, quiescence search, Zobrist transposition table, material + piece-square table evaluation (hidden pawns score `1`, revealed queens score `9`).
 - **Hidden Queen Bot (Determinization)**: `searchHiddenQueenFromView(view, options)` accepts **only `PlayerView`**. When the enemy secret is unrevealed, it samples candidate living enemy pawns consistent with public history, searches each determinized world within budget, and picks the move with the highest average score.
-- **Game Review**: Lichess-style logistic win-probability curve, per-move classification (`best`, `good`, `inaccuracy`, `mistake`, `blunder`), accuracy % per player, SVG evaluation graph, and clickable ply inspection. For **Hidden Queen**, review renders **two curves** (**Truth** vs **Player belief**) plus **Secret Pawn Choice** and **Reveal Timing** notes.
-- **Honest limits**: because Stockfish WASM (`GPL-3.0`) was intentionally skipped, the bot plays at depth 1–3 (~0.4–1.5s budget) and review runs at depth 2 — always displayed in the UI.
+- **Game Review**: Lichess-style logistic win-probability curve, per-move classification (`best`, `good`, `inaccuracy`, `mistake`, `blunder`), accuracy % per player, SVG evaluation graph, clickable ply inspection, and **best-move arrows drawn directly on the board**. For **Hidden Queen**, review renders **two curves** (**Truth** vs **Player belief**) plus **Secret Pawn Choice** and **Reveal Timing** notes.
+- **UX Polish**: smooth piece sliding animations (`prefers-reduced-motion` safe) and 4 synthesized Web Audio cues (`move`, `capture`, `check`, `reveal`) with a persistent mute toggle — zero external audio files.
+- **Honest strength & review limits**: because Stockfish WASM (`GPL-3.0`) was intentionally skipped, difficulty labels explicitly state search depth (`Easy: depth 1, ~novice`, `Medium: depth 2, ~beginner`, `Hard: depth 3, ~casual`). Review always shows `depth 2 · material + PST` plus a caveat that shallow search tags can miss deeper tactics.
 
-## Authoritative Online Rooms
+## Authoritative Online Rooms & Hardening
 
-`apps/server/` implements a transport-agnostic `RoomManager` wrapped in a thin Node `ws` server:
+`apps/server/` implements a transport-agnostic `RoomManager` wrapped in a hardened Node `ws` server:
 
-- 6-character shareable room codes (`?room=CODE` invite link)
-- Secret rejoin tokens stored only in `sessionStorage` (never in the URL)
-- Parallel secret-pawn picking for Hidden Queen (server stores both secrets; opponent sees only `secretPicked: true`)
-- Turn & legality enforcement on the server; `legalMoves` sent only to the active player
-- Post-game secrets (`postGameSecrets`) sent only after the game terminates
-- `/health` HTTP endpoint and idle-room TTL pruning
+- **6-character shareable room codes** (`?room=CODE` invite link) with collision retry (up to 16 attempts) and automatic 8-character fallback
+- **Secret rejoin tokens** stored only in `sessionStorage` (never in the URL)
+- **Parallel secret-pawn selection** for Hidden Queen (server stores both secrets; opponent sees only `secretPicked: true`)
+- **Authoritative turn & legality checks**; `legalMoves` sent only to the active player; `postGameSecrets` sent only after the game ends
+- **Security & resilience hardening**:
+  - **Message size cap**: `maxPayload: 16 KiB` on `WebSocketServer`
+  - **Per-connection rate limiting**: sliding 2-second window (warns at `> 25` msgs, closes socket with `1008` at `> 50` msgs)
+  - **Origin validation**: `verifyClient` enforces `ALLOWED_ORIGINS` (defaults in production to the Vercel domains; allows `localhost` / `127.0.0.1` in dev; rejects disallowed origins with HTTP `403`)
+  - **Heartbeat ping/pong**: every `25s` to detect dead sockets and keep live connections healthy
+  - **Room cap & idle TTL cleanup**: max `500` active rooms (`SERVER_BUSY` when full); idle/finished rooms pruned after `2h` every `10 min`
+  - **Disconnect & forfeit policy**: disconnecting during active play starts a `60s` grace timer (`forfeitDeadlineAt` broadcast to the opponent with a live countdown); rejoining cancels the forfeit, otherwise `sweepDisconnectedForfeits` forfeits the disconnected seat and ends the game cleanly
+- **Observability**: `GET /health` returns `{ ok, rooms, maxPayloadBytes }`
+
+### Free-Tier WebSocket Sleep Caveats (as of 2026)
+
+Vercel does **not** run long-lived WebSocket servers, so `apps/server` must be hosted on a container host:
+
+- **Render (Free)**: spins down after ~15 min of *inbound* inactivity (~60s cold start on first connection).
+- **Railway (Free)**: sleeps after ~5–10 min without *outbound* traffic (our 25s ping/pong heartbeat mitigates this while connected, though idle servers can still sleep and return a brief 502 on wake).
+- **Fly.io (Hobby / allowance)**: micro-VMs wake much faster (sub-second to a few seconds) when `auto_start_machines = true` is configured in [apps/server/fly.toml](apps/server/fly.toml).
+
+Because **`VITE_SERVER_URL` is a build-time Vite variable**, after deploying the WebSocket server you must set `VITE_SERVER_URL=wss://<your-server>` in Vercel and **redeploy** the frontend so the bundle picks it up (`wss://` is required from the `https://` frontend).
 
 ## Third-Party Licensing
 
@@ -135,17 +152,28 @@ npm run build
 
 ## Deployment
 
-- **Frontend (Vercel)**: configured via [vercel.json](vercel.json) (`outputDirectory: apps/web/dist`). Set `VITE_SERVER_URL` to your deployed `wss://` server URL for online rooms.
-- **Server (Docker — Fly.io / Render / Railway)**: deploy using [apps/server/Dockerfile](apps/server/Dockerfile) exposing port `8787` (`GET /health` for health checks).
+- **Frontend (Vercel — live)**: https://hidden-queen-nu.vercel.app (configured via [vercel.json](vercel.json), auto-deploys from `main`). After deploying the room server, set `VITE_SERVER_URL=wss://<your-server>` in Vercel Project Settings → Environment Variables and **trigger a redeploy** (`VITE_*` variables are baked in at build time).
+- **Server (Docker — Fly.io / Render / Railway)**:
+  - **Fly.io**: [apps/server/fly.toml](apps/server/fly.toml) (`fly launch --config apps/server/fly.toml --dockerfile apps/server/Dockerfile`, then `fly deploy`)
+  - **Render**: [render.yaml](render.yaml) (Blueprint deploy with `/health` check)
+  - **Generic Docker**: [apps/server/Dockerfile](apps/server/Dockerfile) exposing port `8787` (`GET /health` health check, set `ALLOWED_ORIGINS` to your frontend URLs)
 - **CI**: [.github/workflows/ci.yml](.github/workflows/ci.yml) runs engine build, typecheck, lint, tests, and full build on every push/PR.
 
 ## Known Limitations
 
 - Online rooms are held in server memory (single-instance); multi-region or restart-safe persistence would port `RoomManager` into a Cloudflare Durable Object or Redis-backed store.
 - Online games do not yet expose clocks (local pass-and-play and vs Bot include optional `3+2`, `5+0`, `10+0`, `15+10` clocks).
-- Search depth is capped at `d1–d3` in-browser to keep turns fast on the custom TS engine.
-- Online `vite` dev/production builds have not been pushed to a live cloud host yet (requires hosting credentials).
+- Search depth is capped at `d1–d3` in-browser on the custom material + PST engine.
+- The room server (`apps/server`) is ready for deployment via `fly.toml` / `render.yaml` / `Dockerfile` and needs a container host login to go live; until `VITE_SERVER_URL` is set and Vercel redeployed, the live Vercel URL runs Pass & Play, vs Bot, and Post-Game Review locally in the browser.
 
 ## Screenshots
 
-*(Add real screenshots captured from `npm run dev` before publishing: mode select, Hidden Queen curtain screen, reveal moment, and dual-eval review graph.)*
+| Mode Select | Pass-and-Play Privacy Curtain |
+|---|---|
+| ![Mode Select](docs/screenshots/mode-select.png) | ![Hidden Queen Curtain](docs/screenshots/hidden-queen-curtain.png) |
+
+| Queen Reveal & Material Shift (+8) | Post-Game Review (Arrows + Dual Eval) |
+|---|---|
+| ![Hidden Queen Reveal](docs/screenshots/hidden-queen-reveal.png) | ![Post-Game Review](docs/screenshots/review-arrows.png) |
+
+*(Optional: record a 15–30s reveal-animation GIF locally once you'd like to embed motion alongside these screenshots.)*
