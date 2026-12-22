@@ -1,4 +1,5 @@
 import {
+  algebraicToSquare,
   FILES,
   fileOf,
   isLightSquare,
@@ -15,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
@@ -101,6 +103,53 @@ export function Board() {
       : setupPhase === 'pick-white'
         ? false
         : flipped;
+
+  // Compute slide vector for the most recently moved piece (when not stepping in review).
+  const lastSlide = useMemo(() => {
+    if (reviewMove !== null || isPicking || view.lastMove === null) {
+      return null;
+    }
+    const { from, to } = view.lastMove.move;
+    const fromPos = {
+      col: effectiveFlipped ? 7 - fileOf(from) : fileOf(from),
+      row: effectiveFlipped ? rankOf(from) : 7 - rankOf(from),
+    };
+    const toPos = {
+      col: effectiveFlipped ? 7 - fileOf(to) : fileOf(to),
+      row: effectiveFlipped ? rankOf(to) : 7 - rankOf(to),
+    };
+    return {
+      to,
+      ply: view.moveCount,
+      dx: (fromPos.col - toPos.col) * 100,
+      dy: (fromPos.row - toPos.row) * 100,
+    };
+  }, [effectiveFlipped, isPicking, reviewMove, view.lastMove, view.moveCount]);
+
+  // Parse best-move arrow coordinates during review.
+  const bestMoveArrow = useMemo(() => {
+    const uci = reviewMove?.bestMoveUci;
+    if (uci === null || uci === undefined || uci.length < 4) {
+      return null;
+    }
+    try {
+      const from = algebraicToSquare(uci.slice(0, 2));
+      const to = algebraicToSquare(uci.slice(2, 4));
+      return {
+        from: {
+          col: effectiveFlipped ? 7 - fileOf(from) : fileOf(from),
+          row: effectiveFlipped ? rankOf(from) : 7 - rankOf(from),
+        },
+        to: {
+          col: effectiveFlipped ? 7 - fileOf(to) : fileOf(to),
+          row: effectiveFlipped ? rankOf(to) : 7 - rankOf(to),
+        },
+        uci,
+      };
+    } catch {
+      return null;
+    }
+  }, [reviewMove, effectiveFlipped]);
 
   // Target squares for currently selected piece (or dragged piece).
   const activeOrigin = drag?.moved === true ? drag.from : selectedSquare;
@@ -366,14 +415,32 @@ export function Board() {
                   {FILES[fileOf(sq)]}
                 </span>
               )}
-              {piece !== null && !isDraggedOrigin && (
-                <span
-                  key={isRevealedHere ? `reveal-${latestRevealEvent.ply}` : 'std'}
-                  className={`piece-slot${isRevealedHere ? ' piece-slot--reveal' : ''}`}
-                >
-                  <ChessPiece color={piece.color} role={piece.role} />
-                </span>
-              )}
+              {piece !== null && !isDraggedOrigin && (() => {
+                const isSliding = lastSlide !== null && lastSlide.to === sq;
+                const slotStyle: CSSProperties | undefined = isSliding
+                  ? ({
+                      '--hq-slide-x': `${lastSlide.dx}%`,
+                      '--hq-slide-y': `${lastSlide.dy}%`,
+                    } as CSSProperties)
+                  : undefined;
+                const slotKey = isRevealedHere
+                  ? `reveal-${latestRevealEvent.ply}`
+                  : isSliding
+                    ? `slide-${lastSlide.ply}`
+                    : 'std';
+                const slotClass = `piece-slot${
+                  isRevealedHere
+                    ? ' piece-slot--reveal'
+                    : isSliding
+                      ? ' piece-slot--slide'
+                      : ''
+                }`;
+                return (
+                  <span key={slotKey} className={slotClass} style={slotStyle}>
+                    <ChessPiece color={piece.color} role={piece.role} />
+                  </span>
+                );
+              })()}
               {isRevealedHere && (
                 <span className="reveal-ring" aria-hidden="true" />
               )}
@@ -385,6 +452,38 @@ export function Board() {
           );
         })}
       </div>
+
+      {bestMoveArrow !== null && (
+        <svg
+          className="board-arrow-layer"
+          viewBox="0 0 8 8"
+          aria-hidden="true"
+        >
+          <defs>
+            <marker
+              id="hq-best-arrow-head"
+              markerWidth="3"
+              markerHeight="3"
+              refX="2.1"
+              refY="1.5"
+              orient="auto"
+            >
+              <polygon points="0 0, 3 1.5, 0 3" fill="#8a5a1b" />
+            </marker>
+          </defs>
+          <line
+            x1={bestMoveArrow.from.col + 0.5}
+            y1={bestMoveArrow.from.row + 0.5}
+            x2={bestMoveArrow.to.col + 0.5}
+            y2={bestMoveArrow.to.row + 0.5}
+            stroke="#8a5a1b"
+            strokeOpacity="0.65"
+            strokeWidth="0.14"
+            strokeLinecap="round"
+            markerEnd="url(#hq-best-arrow-head)"
+          />
+        </svg>
+      )}
 
       {drag?.moved === true && (
         <div

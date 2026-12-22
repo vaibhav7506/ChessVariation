@@ -13,6 +13,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   type Dispatch,
   type ReactNode,
 } from 'react';
@@ -24,6 +25,11 @@ import {
   type GameAction,
 } from './gameReducer.js';
 import type { PublicGameSnapshot } from './gameTypes.js';
+import {
+  loadMutedPreference,
+  playChessSound,
+  saveMutedPreference,
+} from './sound.js';
 import { EngineWorkerClient } from './workerClient.js';
 
 interface GameContextValue {
@@ -31,6 +37,8 @@ interface GameContextValue {
   readonly dispatch: Dispatch<GameAction>;
   readonly startReview: () => void;
   readonly cancelReview: () => void;
+  readonly muted: boolean;
+  readonly toggleMute: () => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -48,10 +56,25 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
   );
   const ownedClientRef = useRef<EngineWorkerClient | null>(null);
   const stateRef = useRef(state);
+  const prevHistoryLenRef = useRef(0);
+  const mutedRef = useRef(false);
+  const [muted, setMuted] = useState(() => loadMutedPreference());
 
   useEffect(() => {
     stateRef.current = state;
   });
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      saveMutedPreference(next);
+      return next;
+    });
+  }, []);
 
   const getClient = useCallback(() => {
     if (workerClient !== undefined) {
@@ -198,9 +221,28 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
   }, [getClient]);
 
   const snapshot = useMemo(() => toPublicSnapshot(state), [state]);
+
+  // Trigger synthesized audio cue whenever a new move is committed.
+  useEffect(() => {
+    const count = snapshot.view.moveCount;
+    if (count > prevHistoryLenRef.current) {
+      const last = snapshot.view.lastMove;
+      if (snapshot.latestRevealEvent !== null) {
+        playChessSound('reveal', mutedRef.current);
+      } else if (last?.san.endsWith('+') === true || last?.san.endsWith('#') === true) {
+        playChessSound('check', mutedRef.current);
+      } else if (last?.move.capturedPieceId !== undefined) {
+        playChessSound('capture', mutedRef.current);
+      } else {
+        playChessSound('move', mutedRef.current);
+      }
+    }
+    prevHistoryLenRef.current = count;
+  }, [snapshot.latestRevealEvent, snapshot.view.lastMove, snapshot.view.moveCount]);
+
   const value = useMemo(
-    () => ({ snapshot, dispatch, startReview, cancelReview }),
-    [snapshot, startReview, cancelReview],
+    () => ({ snapshot, dispatch, startReview, cancelReview, muted, toggleMute }),
+    [snapshot, startReview, cancelReview, muted, toggleMute],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

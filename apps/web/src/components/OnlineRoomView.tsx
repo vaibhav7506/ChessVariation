@@ -264,6 +264,20 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
   const oppColor = room.yourColor === 'w' ? 'b' : 'w';
   const isPicking = room.phase === 'secret-setup' && !room.secretPicked[room.yourColor];
   const revealEvents = room.view.publicVariantState?.revealEvents ?? [];
+  const oppForfeitAt = room.forfeitDeadlineAt?.[oppColor] ?? null;
+  const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (oppForfeitAt === null || room.connected[oppColor]) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      setCountdownNow(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [oppColor, oppForfeitAt, room.connected]);
 
   const targets = useMemo(() => {
     const map = new Map<Square, boolean>();
@@ -350,7 +364,11 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               Opponent ({oppColor === 'w' ? 'White' : 'Black'})
             </span>
             <span className="turn-tag">
-              {room.connected[oppColor] ? 'Connected' : 'Waiting / Offline'}
+              {room.connected[oppColor]
+                ? 'Connected'
+                : oppForfeitAt !== null
+                  ? `Offline · forfeit in ${Math.max(0, Math.ceil((oppForfeitAt - countdownNow) / 1000))}s`
+                  : 'Waiting / Offline'}
             </span>
           </div>
         </div>

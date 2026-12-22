@@ -24,6 +24,7 @@ export interface OnlineRoomSnapshot {
   readonly yourColor: Color;
   readonly rejoinToken: string;
   readonly connected: Readonly<Record<Color, boolean>>;
+  readonly forfeitDeadlineAt?: Readonly<Record<Color, number | null>>;
   readonly secretPicked: Readonly<Record<Color, boolean>>;
   readonly drawOfferFrom: Color | null;
   readonly view: PlayerView<

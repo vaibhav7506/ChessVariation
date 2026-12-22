@@ -87,7 +87,7 @@ function GameWorkspace() {
 }
 
 function AppContent() {
-  const { snapshot } = useGame();
+  const { snapshot, muted, toggleMute } = useGame();
   const [highContrast, setHighContrast] = useState(false);
   const [onlineState, setOnlineState] = useState<{
     readonly ruleset: 'standard' | 'hidden-queen';
@@ -128,6 +128,14 @@ function AppContent() {
           </span>
         </div>
         <div className="header-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-pressed={muted}
+            onClick={toggleMute}
+          >
+            {muted ? 'Sound off' : 'Sound on'}
+          </button>
           <button
             type="button"
             className="btn btn-sm"
