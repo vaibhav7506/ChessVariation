@@ -1,0 +1,626 @@
+import {
+  FILES,
+  fileOf,
+  isLightSquare,
+  makeSquare,
+  rankOf,
+  RANKS,
+  squareToAlgebraic,
+  type PieceId,
+  type PromotionRole,
+  type Square,
+} from '@hidden-queen/engine';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getDefaultServerUrl,
+  getSavedRejoinToken,
+  OnlineRoomClient,
+  type OnlineRoomSnapshot,
+  type OnlineRulesetId,
+} from '../game/onlineClient.js';
+import { describeResult, describeRevealReason } from '../game/gameReducer.js';
+import { ROLE_NAME } from '../game/pieceLabels.js';
+import { ChessPiece } from './PieceSprite.js';
+
+interface OnlineRoomViewProps {
+  readonly initialRuleset: OnlineRulesetId;
+  readonly initialRoomCode?: string;
+  readonly onExit: () => void;
+}
+
+export function OnlineRoomView({
+  initialRuleset,
+  initialRoomCode,
+  onExit,
+}: OnlineRoomViewProps) {
+  const [rulesetId, setRulesetId] = useState<OnlineRulesetId>(initialRuleset);
+  const [joinCode, setJoinCode] = useState(initialRoomCode ?? '');
+  const [room, setRoom] = useState<OnlineRoomSnapshot | null>(null);
+  const [connStatus, setConnStatus] = useState<'idle' | 'connecting' | 'connected' | 'disconnected'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const [selectedSq, setSelectedSq] = useState<Square | null>(null);
+  const [selectedSetupPiece, setSelectedSetupPiece] = useState<PieceId | null>(null);
+  const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null);
+  const [remindMe, setRemindMe] = useState(false);
+  const [peeking, setPeeking] = useState(false);
+
+  const clientRef = useRef<OnlineRoomClient | null>(null);
+
+  useEffect(() => {
+    return () => {
+      clientRef.current?.close();
+    };
+  }, []);
+
+  const getClient = () => {
+    clientRef.current ??= new OnlineRoomClient(getDefaultServerUrl(), {
+      onRoomState(payload) {
+        setError(null);
+        setRoom(payload);
+        setSelectedSq(null);
+        setPendingPromo(null);
+      },
+      onError(message) {
+        setError(message);
+      },
+      onConnectionChange(status) {
+        setConnStatus(status);
+      },
+    });
+    return clientRef.current;
+  };
+
+  const handleCreate = () => {
+    setError(null);
+    getClient().connectAndSend({ type: 'create-room', rulesetId });
+  };
+
+  const handleJoin = (codeInput: string) => {
+    const code = codeInput.trim().toUpperCase();
+    if (code.length !== 6) {
+      setError('Enter a 6-character room code.');
+      return;
+    }
+    setError(null);
+    const savedToken = getSavedRejoinToken(code);
+    if (savedToken !== null) {
+      getClient().connectAndSend({
+        type: 'rejoin-room',
+        roomCode: code,
+        rejoinToken: savedToken,
+      });
+    } else {
+      getClient().connectAndSend({ type: 'join-room', roomCode: code });
+    }
+  };
+
+  const handleCopyLink = () => {
+    if (room === null) return;
+    const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room.roomCode}`;
+    if ('clipboard' in navigator) {
+      void navigator.clipboard.writeText(shareUrl).then(() => {
+        setCopied(true);
+        window.setTimeout(() => {
+          setCopied(false);
+        }, 2000);
+      });
+    }
+  };
+
+  // Pre-room lobby
+  if (room === null) {
+    return (
+      <main className="mode-page">
+        <div className="mode-container">
+          <h2 className="mode-heading">Online Room</h2>
+          <p className="mode-lead">
+            Authoritative WebSocket server holds <code>FullState</code> and sends each player only their projected <code>PlayerView</code>.
+          </p>
+
+          <div className="panel-card online-lobby-card">
+            <div className="field-group">
+              <span className="field-label">Variant for new room</span>
+              <div className="preset-row" role="group" aria-label="Online ruleset">
+                <button
+                  type="button"
+                  className="preset-btn"
+                  aria-pressed={rulesetId === 'standard'}
+                  onClick={() => {
+                    setRulesetId('standard');
+                  }}
+                >
+                  Standard
+                </button>
+                <button
+                  type="button"
+                  className="preset-btn"
+                  aria-pressed={rulesetId === 'hidden-queen'}
+                  onClick={() => {
+                    setRulesetId('hidden-queen');
+                  }}
+                >
+                  Hidden Queen
+                </button>
+              </div>
+            </div>
+
+            <div className="controls-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={connStatus === 'connecting'}
+                onClick={handleCreate}
+              >
+                {connStatus === 'connecting' ? 'Connecting…' : 'Create room'}
+              </button>
+            </div>
+
+            <div className="online-divider" />
+
+            <form
+              className="san-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleJoin(joinCode);
+              }}
+            >
+              <label htmlFor="room-code-input" className="sr-only">
+                6-character room code
+              </label>
+              <input
+                id="room-code-input"
+                type="text"
+                className="san-input"
+                placeholder="Enter 6-char room code"
+                maxLength={6}
+                value={joinCode}
+                onChange={(e) => {
+                  setJoinCode(e.target.value.toUpperCase());
+                }}
+              />
+              <button
+                type="submit"
+                className="btn btn-sm"
+                disabled={connStatus === 'connecting'}
+              >
+                Join room
+              </button>
+            </form>
+
+            {error !== null && (
+              <p className="san-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="controls-row">
+              <button type="button" className="btn btn-sm" onClick={onExit}>
+                Back to modes
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <ActiveOnlineRoom
+      room={room}
+      connStatus={connStatus}
+      error={error}
+      copied={copied}
+      selectedSq={selectedSq}
+      selectedSetupPiece={selectedSetupPiece}
+      pendingPromo={pendingPromo}
+      remindMe={remindMe}
+      peeking={peeking}
+      onCopyLink={handleCopyLink}
+      onSelectSq={setSelectedSq}
+      onSelectSetupPiece={setSelectedSetupPiece}
+      onPendingPromo={setPendingPromo}
+      onToggleRemind={() => {
+        setRemindMe((prev) => !prev);
+        setPeeking(false);
+      }}
+      onSetPeeking={setPeeking}
+      onSend={(msg) => {
+        getClient().send(msg);
+      }}
+      onExit={() => {
+        getClient().close();
+        onExit();
+      }}
+    />
+  );
+}
+
+interface ActiveOnlineRoomProps {
+  readonly room: OnlineRoomSnapshot;
+  readonly connStatus: 'idle' | 'connecting' | 'connected' | 'disconnected';
+  readonly error: string | null;
+  readonly copied: boolean;
+  readonly selectedSq: Square | null;
+  readonly selectedSetupPiece: PieceId | null;
+  readonly pendingPromo: { from: Square; to: Square } | null;
+  readonly remindMe: boolean;
+  readonly peeking: boolean;
+  readonly onCopyLink: () => void;
+  readonly onSelectSq: (sq: Square | null) => void;
+  readonly onSelectSetupPiece: (id: PieceId | null) => void;
+  readonly onPendingPromo: (p: { from: Square; to: Square } | null) => void;
+  readonly onToggleRemind: () => void;
+  readonly onSetPeeking: (v: boolean) => void;
+  readonly onSend: (msg: Parameters<OnlineRoomClient['send']>[0]) => void;
+  readonly onExit: () => void;
+}
+
+function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
+  const { room, selectedSq, selectedSetupPiece, pendingPromo, remindMe, peeking } = props;
+  const flipped = room.yourColor === 'b';
+  const myTurn = room.phase === 'playing' && room.view.turn === room.yourColor;
+  const oppColor = room.yourColor === 'w' ? 'b' : 'w';
+  const isPicking = room.phase === 'secret-setup' && !room.secretPicked[room.yourColor];
+  const revealEvents = room.view.publicVariantState?.revealEvents ?? [];
+
+  const targets = useMemo(() => {
+    const map = new Map<Square, boolean>();
+    if (selectedSq === null || !myTurn) return map;
+    for (const m of room.legalMoves) {
+      if (m.from === selectedSq) {
+        map.set(m.to, m.capturedPieceId !== undefined);
+      }
+    }
+    return map;
+  }, [myTurn, room.legalMoves, selectedSq]);
+
+  const displaySquares = useMemo<Square[]>(() => {
+    const out: Square[] = [];
+    for (let row = 0; row < 8; row++) {
+      const rank = flipped ? row : 7 - row;
+      for (let col = 0; col < 8; col++) {
+        const file = flipped ? 7 - col : col;
+        out.push(makeSquare(file, rank));
+      }
+    }
+    return out;
+  }, [flipped]);
+
+  const peekPieceId =
+    room.rulesetId === 'hidden-queen' &&
+    room.phase === 'playing' &&
+    remindMe &&
+    peeking &&
+    room.view.viewerSecret !== null &&
+    room.view.viewerSecret !== undefined &&
+    !room.view.viewerSecret.revealed
+      ? room.view.viewerSecret.ownSecretPieceId
+      : null;
+
+  const handleSquareClick = (sq: Square) => {
+    if (isPicking) {
+      const piece = room.view.board[sq];
+      if (piece?.color === room.yourColor && piece.role === 'p') {
+        props.onSelectSetupPiece(piece.id);
+      }
+      return;
+    }
+    if (!myTurn || pendingPromo !== null) return;
+    if (selectedSq === null) {
+      const piece = room.view.board[sq];
+      if (piece?.color === room.yourColor) {
+        props.onSelectSq(sq);
+      }
+      return;
+    }
+    if (selectedSq === sq) {
+      props.onSelectSq(null);
+      return;
+    }
+    const matching = room.legalMoves.filter((m) => m.from === selectedSq && m.to === sq);
+    if (matching.length === 0) {
+      const piece = room.view.board[sq];
+      props.onSelectSq(piece?.color === room.yourColor ? sq : null);
+      return;
+    }
+    if (matching.length > 1 && matching.some((m) => m.kind === 'promotion')) {
+      props.onPendingPromo({ from: selectedSq, to: sq });
+      return;
+    }
+    const move = matching[0];
+    if (move !== undefined) {
+      props.onSend({
+        type: 'make-move',
+        from: move.from,
+        to: move.to,
+        ...(move.promotion !== undefined ? { promotion: move.promotion } : {}),
+      });
+    }
+  };
+
+  return (
+    <main className="game-layout">
+      <div className="board-column">
+        <div className="player-strip">
+          <div className="player-meta">
+            <span className={`player-swatch player-swatch--${oppColor}`} />
+            <span className="player-name">
+              Opponent ({oppColor === 'w' ? 'White' : 'Black'})
+            </span>
+            <span className="turn-tag">
+              {room.connected[oppColor] ? 'Connected' : 'Waiting / Offline'}
+            </span>
+          </div>
+        </div>
+
+        <div className="board-wrapper">
+          <div className="board-grid" role="grid" aria-label="Online chess board">
+            {displaySquares.map((sq, idx) => {
+              const piece = room.view.board[sq] ?? null;
+              const isDark = !isLightSquare(sq);
+              const isSel = isPicking
+                ? piece?.id === selectedSetupPiece
+                : selectedSq === sq;
+              const isPickable =
+                isPicking && piece?.color === room.yourColor && piece.role === 'p';
+              const isPeek = peekPieceId !== null && piece?.id === peekPieceId;
+              const isTarget = targets.has(sq);
+              const isCap = targets.get(sq) === true;
+              const row = Math.floor(idx / 8);
+              const col = idx % 8;
+              const classes = ['square'];
+              if (isDark) classes.push('square--dark');
+              if (isSel) classes.push('square--selected');
+              if (isPickable) classes.push('square--pickable');
+              if (isPeek) classes.push('square--peek');
+
+              return (
+                <button
+                  key={sq}
+                  type="button"
+                  role="gridcell"
+                  data-square={squareToAlgebraic(sq)}
+                  className={classes.join(' ')}
+                  aria-label={`${squareToAlgebraic(sq)}, ${piece ? `${piece.color === 'w' ? 'White' : 'Black'} ${ROLE_NAME[piece.role]}` : 'empty'}`}
+                  onClick={() => {
+                    handleSquareClick(sq);
+                  }}
+                >
+                  {col === 0 && (
+                    <span className="square-coord square-coord--rank" aria-hidden="true">
+                      {RANKS[rankOf(sq)]}
+                    </span>
+                  )}
+                  {row === 7 && (
+                    <span className="square-coord square-coord--file" aria-hidden="true">
+                      {FILES[fileOf(sq)]}
+                    </span>
+                  )}
+                  {piece !== null && (
+                    <ChessPiece color={piece.color} role={piece.role} />
+                  )}
+                  {isTarget && !isCap && <span className="legal-dot" aria-hidden="true" />}
+                  {isCap && <span className="legal-ring" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+
+          {pendingPromo !== null && (
+            <div className="promotion-backdrop">
+              <div className="promotion-dialog" role="dialog" aria-modal="true">
+                <p className="promotion-title">Choose promotion piece</p>
+                <div className="promotion-choices">
+                  {(['q', 'r', 'b', 'n'] as PromotionRole[]).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      className="promotion-btn"
+                      onClick={() => {
+                        props.onSend({
+                          type: 'make-move',
+                          from: pendingPromo.from,
+                          to: pendingPromo.to,
+                          promotion: role,
+                        });
+                      }}
+                    >
+                      <ChessPiece color={room.yourColor} role={role} />
+                      <span className="promotion-label">{ROLE_NAME[role]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className={`player-strip${myTurn ? ' player-strip--active' : ''}`}>
+          <div className="player-meta">
+            <span className={`player-swatch player-swatch--${room.yourColor}`} />
+            <span className="player-name">
+              You ({room.yourColor === 'w' ? 'White' : 'Black'})
+            </span>
+            {myTurn && <span className="turn-tag">Your turn</span>}
+          </div>
+          <span className="badge">{props.connStatus}</span>
+        </div>
+      </div>
+
+      <aside className="side-panel">
+        <section className="panel-card">
+          <h2 className="panel-title">Room {room.roomCode}</h2>
+          <p className="help-text">
+            {room.rulesetId === 'hidden-queen' ? 'Hidden Queen' : 'Standard'} · Share code{' '}
+            <strong className="mono">{room.roomCode}</strong>
+          </p>
+          <div className="controls-row">
+            <button type="button" className="btn btn-sm" onClick={props.onCopyLink}>
+              {props.copied ? 'Link copied' : 'Copy invite link'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={props.onExit}>
+              Leave room
+            </button>
+          </div>
+          {props.error !== null && (
+            <p className="san-error" role="alert">
+              {props.error}
+            </p>
+          )}
+        </section>
+
+        {room.phase === 'waiting-for-opponent' && (
+          <section className="panel-card" role="status">
+            <h2 className="panel-title">Waiting for opponent</h2>
+            <p className="help-text">
+              Send code <strong className="mono">{room.roomCode}</strong> to a friend. The game begins once they join.
+            </p>
+          </section>
+        )}
+
+        {room.phase === 'secret-setup' && (
+          <section className="panel-card setup-card">
+            <h2 className="panel-title">Secret Queen Setup</h2>
+            {isPicking ? (
+              <>
+                <p className="setup-text">
+                  Click one of your pawns to secretly make it your Hidden Queen.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={selectedSetupPiece === null}
+                  onClick={() => {
+                    if (selectedSetupPiece !== null) {
+                      props.onSend({
+                        type: 'pick-secret-pawn',
+                        pieceId: selectedSetupPiece,
+                      });
+                    }
+                  }}
+                >
+                  Lock in secret pawn
+                </button>
+              </>
+            ) : (
+              <p className="help-text">
+                Your secret pawn is locked in. Waiting for opponent to choose…
+              </p>
+            )}
+          </section>
+        )}
+
+        {room.phase === 'finished' && (
+          <section className="game-over-banner" role="status">
+            <h2 className="game-over-title">Game over</h2>
+            <p className="game-over-detail">
+              {describeResult(room.view.status, null)}
+            </p>
+            {room.postGameSecrets !== undefined && (
+              <p className="help-text">
+                Secret pawns revealed — White:{' '}
+                <strong className="mono">{room.postGameSecrets.whiteSecretPieceId}</strong>,
+                Black:{' '}
+                <strong className="mono">{room.postGameSecrets.blackSecretPieceId}</strong>
+              </p>
+            )}
+          </section>
+        )}
+
+        {room.phase === 'playing' && (
+          <section className="panel-card">
+            <h2 className="panel-title">Actions</h2>
+            <div className="controls-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  props.onSend({ type: 'offer-draw' });
+                }}
+              >
+                Offer draw
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => {
+                  props.onSend({ type: 'resign' });
+                }}
+              >
+                Resign
+              </button>
+            </div>
+            {room.drawOfferFrom !== null && room.drawOfferFrom !== room.yourColor && (
+              <div className="inline-prompt" role="alertdialog">
+                <span>Opponent offered a draw.</span>
+                <div className="controls-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      props.onSend({ type: 'accept-draw' });
+                    }}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      props.onSend({ type: 'decline-draw' });
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )}
+            {room.rulesetId === 'hidden-queen' && (
+              <div className="remind-controls">
+                <label className="remind-toggle">
+                  <input
+                    type="checkbox"
+                    checked={remindMe}
+                    onChange={props.onToggleRemind}
+                  />
+                  <span>Remind me (hold-to-peek)</span>
+                </label>
+                {remindMe && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onPointerDown={() => {
+                      props.onSetPeeking(true);
+                    }}
+                    onPointerUp={() => {
+                      props.onSetPeeking(false);
+                    }}
+                    onPointerLeave={() => {
+                      props.onSetPeeking(false);
+                    }}
+                  >
+                    Hold to peek
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {revealEvents.length > 0 && (
+          <section className="panel-card">
+            <h2 className="panel-title">Reveals</h2>
+            {revealEvents.map((ev) => (
+              <p key={`${ev.ply}-${ev.color}`} className="hq-note-line">
+                Ply {ev.ply}: {ev.color === 'w' ? 'White' : 'Black'} queen revealed (
+                {describeRevealReason(ev.reason)})
+              </p>
+            ))}
+          </section>
+        )}
+      </aside>
+    </main>
+  );
+}
