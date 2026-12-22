@@ -1,0 +1,142 @@
+import {
+  createGame,
+  reviewHiddenQueenGame,
+  reviewStandardGame,
+  searchBestMove,
+  searchHiddenQueenFromView,
+  standardRuleset,
+  type GameReviewReport,
+  type HiddenQueenPublicVariantState,
+  type HiddenQueenSetupConfig,
+  type HiddenQueenViewerSecret,
+  type MoveRecord,
+  type PlayerView,
+} from '@hidden-queen/engine';
+
+export type EngineWorkerRequest =
+  | {
+      readonly type: 'search-standard';
+      readonly id: number;
+      readonly fen: string;
+      readonly maxDepth: number;
+      readonly timeLimitMs: number;
+    }
+  | {
+      readonly type: 'search-hidden-queen';
+      readonly id: number;
+      /** Bot receives ONLY a PlayerView — never FullState. */
+      readonly view: PlayerView<HiddenQueenPublicVariantState, HiddenQueenViewerSecret>;
+      readonly maxDepth: number;
+      readonly timeLimitMs: number;
+      readonly sampleCount: number;
+    }
+  | {
+      readonly type: 'review-game';
+      readonly id: number;
+      readonly rulesetId: 'standard' | 'hidden-queen';
+      readonly history: readonly MoveRecord[];
+      readonly startFen: string;
+      readonly setupConfig?: HiddenQueenSetupConfig;
+      readonly depth: number;
+      readonly timePerPlyMs: number;
+      readonly sampleCount: number;
+    };
+
+export type EngineWorkerResponse =
+  | {
+      readonly type: 'search-result';
+      readonly id: number;
+      readonly bestMoveUci: string | null;
+      readonly scoreCp: number;
+      readonly depth: number;
+      readonly nodes: number;
+    }
+  | {
+      readonly type: 'review-progress';
+      readonly id: number;
+      readonly done: number;
+      readonly total: number;
+    }
+  | {
+      readonly type: 'review-result';
+      readonly id: number;
+      readonly report: GameReviewReport;
+    }
+  | {
+      readonly type: 'error';
+      readonly id: number;
+      readonly message: string;
+    };
+
+function post(msg: EngineWorkerResponse): void {
+  self.postMessage(msg);
+}
+
+self.onmessage = (event: MessageEvent<EngineWorkerRequest>) => {
+  const req = event.data;
+  try {
+    switch (req.type) {
+      case 'search-standard': {
+        const state = createGame(standardRuleset, { fen: req.fen });
+        const res = searchBestMove(state, standardRuleset, {
+          maxDepth: req.maxDepth,
+          timeLimitMs: req.timeLimitMs,
+        });
+        post({
+          type: 'search-result',
+          id: req.id,
+          bestMoveUci: res.bestMoveUci,
+          scoreCp: res.scoreCp,
+          depth: res.depth,
+          nodes: res.nodes,
+        });
+        return;
+      }
+
+      case 'search-hidden-queen': {
+        const res = searchHiddenQueenFromView(req.view, {
+          maxDepth: req.maxDepth,
+          timeLimitMs: req.timeLimitMs,
+          sampleCount: req.sampleCount,
+        });
+        post({
+          type: 'search-result',
+          id: req.id,
+          bestMoveUci: res.bestMoveUci,
+          scoreCp: res.scoreCp,
+          depth: res.depth,
+          nodes: res.nodes,
+        });
+        return;
+      }
+
+      case 'review-game': {
+        const report =
+          req.rulesetId === 'hidden-queen' && req.setupConfig !== undefined
+            ? reviewHiddenQueenGame(req.history, req.setupConfig, req.startFen, {
+                depth: req.depth,
+                timePerPlyMs: req.timePerPlyMs,
+                sampleCount: req.sampleCount,
+                onProgress(done, total) {
+                  post({ type: 'review-progress', id: req.id, done, total });
+                },
+              })
+            : reviewStandardGame(req.history, req.startFen, {
+                depth: req.depth,
+                timePerPlyMs: req.timePerPlyMs,
+                onProgress(done, total) {
+                  post({ type: 'review-progress', id: req.id, done, total });
+                },
+              });
+        post({ type: 'review-result', id: req.id, report });
+        return;
+      }
+    }
+  } catch (err) {
+    post({
+      type: 'error',
+      id: req.id,
+      message: err instanceof Error ? err.message : 'Worker error',
+    });
+  }
+};
