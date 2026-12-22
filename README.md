@@ -172,8 +172,12 @@ npm run build
 |---|---|
 | ![Mode Select](docs/screenshots/mode-select.png) | ![Hidden Queen Curtain](docs/screenshots/hidden-queen-curtain.png) |
 
-| Queen Reveal & Material Shift (+8) | Post-Game Review (Arrows + Dual Eval) |
+| Queen Reveal & Material Shift (+8) | Obsidian Slate (Dark Mode) |
 |---|---|
-| ![Hidden Queen Reveal](docs/screenshots/hidden-queen-reveal.png) | ![Post-Game Review](docs/screenshots/review-arrows.png) |
+| ![Hidden Queen Reveal](docs/screenshots/hidden-queen-reveal.png) | ![Obsidian Slate Dark Mode](docs/screenshots/obsidian-slate.png) |
+
+| Post-Game Review (Arrows + Dual Eval) | Active Selection & Legal Moves |
+|---|---|
+| ![Post-Game Review](docs/screenshots/review-arrows.png) | ![Active Board](docs/screenshots/board-playing.png) |
 
 *(Optional: record a 15–30s reveal-animation GIF locally once you'd like to embed motion alongside these screenshots.)*
