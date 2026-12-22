@@ -1,0 +1,124 @@
+import { algebraicToSquare, asPieceId } from '@hidden-queen/engine';
+import { describe, expect, it } from 'vitest';
+import { RoomManager } from '../src/roomManager.js';
+
+describe('RoomManager authoritative server', () => {
+  it('creates a room, joins with code, validates turns, and supports resign/draw', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('c-white', 'standard');
+    expect(created.ok).toBe(true);
+    const code = created.roomCode;
+    expect(code).toMatch(/^[A-Z0-9]{6}$/);
+    if (code === undefined) throw new Error('missing roomCode');
+
+    const joined = manager.joinRoom('c-black', code.toLowerCase());
+    expect(joined.ok).toBe(true);
+
+    // Black cannot move on White's turn
+    const wrongTurn = manager.makeMove('c-black', {
+      from: algebraicToSquare('e7'),
+      to: algebraicToSquare('e5'),
+    });
+    expect(wrongTurn.ok).toBe(false);
+
+    // White plays e2->e4
+    const moveRes = manager.makeMove('c-white', {
+      from: algebraicToSquare('e2'),
+      to: algebraicToSquare('e4'),
+    });
+    expect(moveRes.ok).toBe(true);
+    expect(moveRes.envelopes).toHaveLength(2);
+
+    // Draw offer/accept ends the game
+    expect(manager.offerDraw('c-black').ok).toBe(true);
+    const accepted = manager.acceptDraw('c-white');
+    expect(accepted.ok).toBe(true);
+    const firstMsg = accepted.envelopes[0]?.message;
+    expect(firstMsg?.type).toBe('room-state');
+    if (firstMsg?.type === 'room-state') {
+      expect(firstMsg.payload.phase).toBe('finished');
+      expect(firstMsg.payload.view.status).toEqual({
+        status: 'draw',
+        reason: 'agreement',
+      });
+    }
+  });
+
+  it('never leaks opponent unrevealed secret pawn in Hidden Queen room payloads', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('c-white', 'hidden-queen');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    manager.joinRoom('c-black', code);
+
+    const wPick = manager.pickSecretPawn('c-white', asPieceId('w-p-c2'));
+    expect(wPick.ok).toBe(true);
+    // Black receives ONLY secretPicked.w === true — NOT 'w-p-c2' in any non-board metadata!
+    const blackEnv = wPick.envelopes.find((e) => e.connectionId === 'c-black');
+    expect(blackEnv?.message.type).toBe('room-state');
+    if (blackEnv?.message.type === 'room-state') {
+      expect(blackEnv.message.payload.secretPicked).toEqual({ w: true, b: false });
+      expect(blackEnv.message.payload.view.viewerSecret).toBeNull();
+      expect(blackEnv.message.payload.postGameSecrets).toBeUndefined();
+      expect(JSON.stringify(blackEnv.message.payload.secretPicked)).not.toContain('w-p-c2');
+    }
+
+    const bPick = manager.pickSecretPawn('c-black', asPieceId('b-p-f7'));
+    expect(bPick.ok).toBe(true);
+
+    const wEnvAfter = bPick.envelopes.find((e) => e.connectionId === 'c-white');
+    const bEnvAfter = bPick.envelopes.find((e) => e.connectionId === 'c-black');
+
+    // Serialized secret/metadata fields strictly contain ONLY own secret (never opponent's)!
+    if (wEnvAfter?.message.type === 'room-state') {
+      expect(wEnvAfter.message.payload.view.viewerSecret?.ownSecretPieceId).toBe('w-p-c2');
+      expect(JSON.stringify(wEnvAfter.message.payload.view.viewerSecret)).not.toContain('b-p-f7');
+      expect(JSON.stringify(wEnvAfter.message.payload.view.publicVariantState)).not.toContain('b-p-f7');
+      expect(JSON.stringify(wEnvAfter.message.payload.view.publicVariantState)).not.toContain('w-p-c2');
+      expect(wEnvAfter.message.payload.postGameSecrets).toBeUndefined();
+      expect(JSON.stringify(wEnvAfter.message)).not.toContain('variantState');
+    }
+
+    if (bEnvAfter?.message.type === 'room-state') {
+      expect(bEnvAfter.message.payload.view.viewerSecret?.ownSecretPieceId).toBe('b-p-f7');
+      expect(JSON.stringify(bEnvAfter.message.payload.view.viewerSecret)).not.toContain('w-p-c2');
+      expect(JSON.stringify(bEnvAfter.message.payload.view.publicVariantState)).not.toContain('w-p-c2');
+      expect(JSON.stringify(bEnvAfter.message.payload.view.publicVariantState)).not.toContain('b-p-f7');
+      expect(bEnvAfter.message.payload.postGameSecrets).toBeUndefined();
+      expect(JSON.stringify(bEnvAfter.message)).not.toContain('variantState');
+    }
+
+    // Post-game reveal safely exposes secrets ONLY after game ends
+    const resigned = manager.resign('c-white');
+    const finalEnv = resigned.envelopes.find((e) => e.connectionId === 'c-black');
+    expect(finalEnv?.message.type).toBe('room-state');
+    if (finalEnv?.message.type === 'room-state') {
+      expect(finalEnv.message.payload.postGameSecrets).toEqual({
+        whiteSecretPieceId: 'w-p-c2',
+        blackSecretPieceId: 'b-p-f7',
+      });
+    }
+  });
+
+  it('supports reconnect via rejoin token and rejects invalid tokens', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('c-white-1', 'standard');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    const firstMsg = created.envelopes[0]?.message;
+    if (firstMsg?.type !== 'room-state') throw new Error('expected room-state');
+    const token = firstMsg.payload.rejoinToken;
+
+    manager.handleDisconnect('c-white-1');
+    const bad = manager.rejoinRoom('c-white-2', code, 'wrong-token');
+    expect(bad.ok).toBe(false);
+
+    const good = manager.rejoinRoom('c-white-2', code, token);
+    expect(good.ok).toBe(true);
+    const rejoinMsg = good.envelopes[0]?.message;
+    if (rejoinMsg?.type === 'room-state') {
+      expect(rejoinMsg.payload.yourColor).toBe('w');
+      expect(rejoinMsg.payload.connected.w).toBe(true);
+    }
+  });
+});
