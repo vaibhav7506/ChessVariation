@@ -29,7 +29,10 @@ import type {
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
-const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const MAX_CODE_ATTEMPTS = 16;
+export const DEFAULT_MAX_ROOMS = 500;
+export const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+export const DEFAULT_DISCONNECT_FORFEIT_MS = 60 * 1000; // 60 seconds
 
 type RoomFullState =
   | {
@@ -48,6 +51,7 @@ export interface SeatRecord {
   readonly color: Color;
   readonly rejoinToken: string;
   connectionId: string | null;
+  disconnectedAt: number | null;
 }
 
 export interface RoomRecord {
@@ -74,10 +78,16 @@ export interface RoomMutationResult {
   readonly envelopes: readonly DispatchEnvelope[];
 }
 
-function generateRoomCode(): string {
-  const bytes = randomBytes(ROOM_CODE_LENGTH);
+export interface RoomManagerOptions {
+  readonly maxRooms?: number;
+  readonly disconnectForfeitMs?: number;
+  readonly codeGenerator?: () => string;
+}
+
+function generateRoomCode(length = ROOM_CODE_LENGTH): string {
+  const bytes = randomBytes(length);
   let code = '';
-  for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+  for (let i = 0; i < length; i++) {
     const b = bytes[i] ?? 0;
     code += ROOM_CODE_ALPHABET[b % ROOM_CODE_ALPHABET.length] ?? 'A';
   }
@@ -121,7 +131,11 @@ function projectForSeat(
     : project(active.state, seat, hiddenQueenRuleset);
 }
 
-function buildSnapshot(room: RoomRecord, seat: Color): RoomSnapshotPayload {
+function buildSnapshot(
+  room: RoomRecord,
+  seat: Color,
+  disconnectForfeitMs: number,
+): RoomSnapshotPayload {
   const seatRecord = room.seats[seat];
   if (seatRecord === null) {
     throw new Error(`Seat ${seat} is empty`);
@@ -129,7 +143,20 @@ function buildSnapshot(room: RoomRecord, seat: Color): RoomSnapshotPayload {
   const base = baseOf(room.active);
   const canMove = room.phase === 'playing' && base.turn === seat;
 
-  const payload: RoomSnapshotPayload = {
+  const deadlineFor = (color: Color): number | null => {
+    const s = room.seats[color];
+    if (
+      room.phase !== 'playing' ||
+      s === null ||
+      s.connectionId !== null ||
+      s.disconnectedAt === null
+    ) {
+      return null;
+    }
+    return s.disconnectedAt + disconnectForfeitMs;
+  };
+
+  return {
     roomCode: room.code,
     rulesetId: room.rulesetId,
     phase: room.phase,
@@ -138,6 +165,10 @@ function buildSnapshot(room: RoomRecord, seat: Color): RoomSnapshotPayload {
     connected: {
       w: room.seats.w?.connectionId !== null,
       b: room.seats.b?.connectionId !== null,
+    },
+    forfeitDeadlineAt: {
+      w: deadlineFor('w'),
+      b: deadlineFor('b'),
     },
     secretPicked: {
       w: room.secretPicks.w !== null,
@@ -150,17 +181,22 @@ function buildSnapshot(room: RoomRecord, seat: Color): RoomSnapshotPayload {
       ? { postGameSecrets: room.secretConfig }
       : {}),
   };
-  return payload;
 }
 
-function broadcastRoom(room: RoomRecord): DispatchEnvelope[] {
+function broadcastRoom(
+  room: RoomRecord,
+  disconnectForfeitMs: number,
+): DispatchEnvelope[] {
   const out: DispatchEnvelope[] = [];
   for (const color of ['w', 'b'] as const) {
     const seat = room.seats[color];
     if (seat?.connectionId !== null && seat?.connectionId !== undefined) {
       out.push({
         connectionId: seat.connectionId,
-        message: { type: 'room-state', payload: buildSnapshot(room, color) },
+        message: {
+          type: 'room-state',
+          payload: buildSnapshot(room, color, disconnectForfeitMs),
+        },
       });
     }
   }
@@ -174,17 +210,51 @@ function broadcastRoom(room: RoomRecord): DispatchEnvelope[] {
 export class RoomManager {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly connToRoom = new Map<string, { code: string; color: Color }>();
+  private readonly maxRooms: number;
+  private readonly disconnectForfeitMs: number;
+  private readonly codeGenerator: () => string;
+
+  public constructor(options: RoomManagerOptions = {}) {
+    this.maxRooms = options.maxRooms ?? DEFAULT_MAX_ROOMS;
+    this.disconnectForfeitMs =
+      options.disconnectForfeitMs ?? DEFAULT_DISCONNECT_FORFEIT_MS;
+    this.codeGenerator = options.codeGenerator ?? (() => generateRoomCode());
+  }
+
+  private allocateUniqueRoomCode(): string | null {
+    for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
+      const candidate = this.codeGenerator();
+      if (!this.rooms.has(candidate)) {
+        return candidate;
+      }
+    }
+    // Collision fallback: try an 8-character room code.
+    const fallback = generateRoomCode(8);
+    return this.rooms.has(fallback) ? null : fallback;
+  }
 
   public createRoom(
     connectionId: string,
     rulesetId: OnlineRulesetId,
     now = Date.now(),
   ): RoomMutationResult {
-    this.detachConnection(connectionId);
+    if (this.rooms.size >= this.maxRooms) {
+      return errorEnvelope(
+        connectionId,
+        'SERVER_BUSY',
+        'Room limit reached. Please try again shortly.',
+      );
+    }
 
-    let code = generateRoomCode();
-    while (this.rooms.has(code)) {
-      code = generateRoomCode();
+    this.detachConnection(connectionId, now);
+
+    const code = this.allocateUniqueRoomCode();
+    if (code === null) {
+      return errorEnvelope(
+        connectionId,
+        'CODE_ALLOCATION_FAILED',
+        'Could not allocate a unique room code. Please retry.',
+      );
     }
 
     const baseStd = createGame(standardRuleset);
@@ -193,7 +263,12 @@ export class RoomManager {
       rulesetId,
       phase: 'waiting-for-opponent',
       seats: {
-        w: { color: 'w', rejoinToken: generateRejoinToken(), connectionId },
+        w: {
+          color: 'w',
+          rejoinToken: generateRejoinToken(),
+          connectionId,
+          disconnectedAt: null,
+        },
         b: null,
       },
       secretPicks: { w: null, b: null },
@@ -207,7 +282,11 @@ export class RoomManager {
     this.rooms.set(code, room);
     this.connToRoom.set(connectionId, { code, color: 'w' });
 
-    return { ok: true, roomCode: code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public joinRoom(
@@ -224,13 +303,22 @@ export class RoomManager {
       return errorEnvelope(connectionId, 'ROOM_FULL', `Room "${code}" is already full.`);
     }
 
-    this.detachConnection(connectionId);
-    room.seats.b = { color: 'b', rejoinToken: generateRejoinToken(), connectionId };
+    this.detachConnection(connectionId, now);
+    room.seats.b = {
+      color: 'b',
+      rejoinToken: generateRejoinToken(),
+      connectionId,
+      disconnectedAt: null,
+    };
     room.phase = room.rulesetId === 'hidden-queen' ? 'secret-setup' : 'playing';
     room.updatedAt = now;
     this.connToRoom.set(connectionId, { code, color: 'b' });
 
-    return { ok: true, roomCode: code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public rejoinRoom(
@@ -261,20 +349,25 @@ export class RoomManager {
       return errorEnvelope(connectionId, 'INVALID_TOKEN', 'Seat unavailable.');
     }
 
-    this.detachConnection(connectionId);
+    this.detachConnection(connectionId, now);
     if (seat.connectionId !== null && seat.connectionId !== connectionId) {
       this.connToRoom.delete(seat.connectionId);
     }
     seat.connectionId = connectionId;
+    seat.disconnectedAt = null;
     room.updatedAt = now;
     this.connToRoom.set(connectionId, { code, color: matchingColor });
 
-    return { ok: true, roomCode: code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public handleDisconnect(connectionId: string, now = Date.now()): DispatchEnvelope[] {
     const room = this.detachConnection(connectionId, now);
-    return room !== null ? broadcastRoom(room) : [];
+    return room !== null ? broadcastRoom(room, this.disconnectForfeitMs) : [];
   }
 
   private detachConnection(connectionId: string, now = Date.now()): RoomRecord | null {
@@ -290,6 +383,7 @@ export class RoomManager {
     const seat = room.seats[membership.color];
     if (seat !== null && seat.connectionId === connectionId) {
       seat.connectionId = null;
+      seat.disconnectedAt = now;
       room.updatedAt = now;
     }
     return room;
@@ -362,7 +456,11 @@ export class RoomManager {
       room.phase = 'playing';
     }
 
-    return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public makeMove(
@@ -403,7 +501,11 @@ export class RoomManager {
         room.phase = 'finished';
       }
       room.updatedAt = now;
-      return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+      return {
+        ok: true,
+        roomCode: room.code,
+        envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+      };
     } catch (err) {
       return errorEnvelope(
         connectionId,
@@ -429,7 +531,11 @@ export class RoomManager {
     room.phase = 'finished';
     room.drawOfferFrom = null;
     room.updatedAt = now;
-    return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public offerDraw(connectionId: string, now = Date.now()): RoomMutationResult {
@@ -443,7 +549,11 @@ export class RoomManager {
     }
     room.drawOfferFrom = color;
     room.updatedAt = now;
-    return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public acceptDraw(connectionId: string, now = Date.now()): RoomMutationResult {
@@ -466,7 +576,11 @@ export class RoomManager {
     room.phase = 'finished';
     room.drawOfferFrom = null;
     room.updatedAt = now;
-    return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public declineDraw(connectionId: string, now = Date.now()): RoomMutationResult {
@@ -477,7 +591,44 @@ export class RoomManager {
     const { room } = ctx;
     room.drawOfferFrom = null;
     room.updatedAt = now;
-    return { ok: true, roomCode: room.code, envelopes: broadcastRoom(room) };
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
+  }
+
+  /**
+   * Forfeits any player who stayed disconnected beyond `disconnectForfeitMs`
+   * during active play, notifying the remaining connected player.
+   */
+  public sweepDisconnectedForfeits(now = Date.now()): DispatchEnvelope[] {
+    const out: DispatchEnvelope[] = [];
+    for (const room of this.rooms.values()) {
+      if (room.phase !== 'playing') {
+        continue;
+      }
+      for (const color of ['w', 'b'] as const) {
+        const seat = room.seats[color];
+        if (
+          seat !== null &&
+          seat.connectionId === null &&
+          seat.disconnectedAt !== null &&
+          now - seat.disconnectedAt >= this.disconnectForfeitMs
+        ) {
+          room.active =
+            room.active.kind === 'standard'
+              ? { kind: 'standard', state: resign(room.active.state, color) }
+              : { kind: 'hidden-queen', state: resign(room.active.state, color) };
+          room.phase = 'finished';
+          room.drawOfferFrom = null;
+          room.updatedAt = now;
+          out.push(...broadcastRoom(room, this.disconnectForfeitMs));
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   public pruneExpiredRooms(now = Date.now(), ttlMs = DEFAULT_TTL_MS): number {
@@ -486,7 +637,7 @@ export class RoomManager {
       const bothDisconnected =
         room.seats.w?.connectionId === null &&
         (room.seats.b === null || room.seats.b.connectionId === null);
-      if (now - room.updatedAt > ttlMs && bothDisconnected) {
+      if (now - room.updatedAt > ttlMs && (bothDisconnected || room.phase === 'finished')) {
         this.rooms.delete(code);
         removed++;
       }

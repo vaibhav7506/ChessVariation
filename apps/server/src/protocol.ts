@@ -51,6 +51,7 @@ export interface RoomSnapshotPayload {
   readonly yourColor: Color;
   readonly rejoinToken: string;
   readonly connected: SeatPresence;
+  readonly forfeitDeadlineAt: Readonly<Record<Color, number | null>>;
   readonly secretPicked: SecretPickStatus;
   readonly drawOfferFrom: Color | null;
   /** Strictly projected PlayerView — NEVER FullState. */

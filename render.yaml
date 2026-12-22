@@ -1,0 +1,16 @@
+# Render Blueprint for the authoritative Hidden Queen WebSocket server.
+# Note: Render free tier spins down after 15 minutes of inbound inactivity (~60s cold start).
+services:
+  - type: web
+    name: hidden-queen-server
+    runtime: docker
+    dockerfilePath: ./apps/server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8787"
+      - key: ALLOWED_ORIGINS
+        value: https://hidden-queen-nu.vercel.app,https://hidden-queen-vaibhav-sharmas-projects-912ea00b.vercel.app

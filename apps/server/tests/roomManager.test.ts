@@ -119,6 +119,51 @@ describe('RoomManager authoritative server', () => {
     if (rejoinMsg?.type === 'room-state') {
       expect(rejoinMsg.payload.yourColor).toBe('w');
       expect(rejoinMsg.payload.connected.w).toBe(true);
+      expect(rejoinMsg.payload.forfeitDeadlineAt.w).toBeNull();
+    }
+  });
+
+  it('forfeits a disconnected player after the grace period and enforces room cap & collision fallback', () => {
+    const manager = new RoomManager({
+      maxRooms: 2,
+      disconnectForfeitMs: 30_000,
+      codeGenerator: () => 'AAAAAA',
+    });
+
+    const r1 = manager.createRoom('w1', 'standard', 1_000);
+    expect(r1.ok).toBe(true);
+    expect(r1.roomCode).toBe('AAAAAA');
+    manager.joinRoom('b1', 'AAAAAA', 1_100);
+
+    // Second room collides with 'AAAAAA' and falls back cleanly to an 8-char code.
+    const r2 = manager.createRoom('w2', 'standard', 1_200);
+    expect(r2.ok).toBe(true);
+    expect(r2.roomCode).not.toBe('AAAAAA');
+    expect(r2.roomCode).toHaveLength(8);
+
+    // Third room rejected because maxRooms = 2.
+    const r3 = manager.createRoom('w3', 'standard', 1_300);
+    expect(r3.ok).toBe(false);
+
+    // White disconnects; deadline is set 30s ahead.
+    const dc = manager.handleDisconnect('w1', 2_000);
+    const bNotice = dc.find((e) => e.connectionId === 'b1');
+    if (bNotice?.message.type === 'room-state') {
+      expect(bNotice.message.payload.forfeitDeadlineAt.w).toBe(32_000);
+    }
+
+    // Before deadline: no forfeit yet.
+    expect(manager.sweepDisconnectedForfeits(20_000)).toHaveLength(0);
+
+    // After deadline: White forfeits, Black wins.
+    const swept = manager.sweepDisconnectedForfeits(33_000);
+    expect(swept).toHaveLength(1);
+    if (swept[0]?.message.type === 'room-state') {
+      expect(swept[0].message.payload.phase).toBe('finished');
+      expect(swept[0].message.payload.view.status).toEqual({
+        status: 'resigned',
+        winner: 'b',
+      });
     }
   });
 });

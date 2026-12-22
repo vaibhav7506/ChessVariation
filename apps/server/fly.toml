@@ -1,0 +1,31 @@
+# Fly.io configuration for the authoritative Hidden Queen WebSocket server.
+# Deploy from repo root: fly launch --config apps/server/fly.toml --dockerfile apps/server/Dockerfile
+app = "hidden-queen-server"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "8787"
+  ALLOWED_ORIGINS = "https://hidden-queen-nu.vercel.app,https://hidden-queen-vaibhav-sharmas-projects-912ea00b.vercel.app"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
