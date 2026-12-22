@@ -231,7 +231,9 @@ describe('vs Bot and Post-Game Review UI', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Game Review' })).toBeInTheDocument();
     });
-    expect(screen.getByText(/depth 2/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/depth 2/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Shallow search can miss long-range tactics/i)).toBeInTheDocument();
+    expect(document.querySelector('.board-arrow-layer line')).not.toBeNull();
     expect(screen.getByText('91.0%')).toBeInTheDocument();
     expect(screen.getByText('74.5%')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Truth' })).toBeInTheDocument();

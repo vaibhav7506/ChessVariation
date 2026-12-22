@@ -22,7 +22,7 @@ export function ModeSelect({
   const [difficulty, setDifficulty] = useState<BotDifficultyConfig>(
     BOT_DIFFICULTIES[1] ?? {
       id: 'medium',
-      label: 'Medium (d2)',
+      label: 'Medium (depth 2, ~beginner)',
       maxDepth: 2,
       timeLimitMs: 1000,
       sampleCount: 4,

@@ -36,7 +36,7 @@ export function ReviewPanel() {
           </h2>
           {report !== null && (
             <p className="help-text">
-              Custom TS engine · depth {report.searchDepth}
+              Custom TS engine · depth {report.searchDepth} · material + PST
               {isHQ ? ' · Belief vs Truth' : ''}
             </p>
           )}
@@ -93,6 +93,11 @@ export function ReviewPanel() {
 
       {review.status === 'done' && report !== null && (
         <>
+          <p className="review-honesty-note">
+            Analyzed at <strong>depth {report.searchDepth}</strong> (material + piece-square tables).
+            Shallow search can miss long-range tactics, so treat &ldquo;mistake&rdquo; and
+            &ldquo;blunder&rdquo; tags as rough hints. Select any ply to see the best-move arrow on the board.
+          </p>
           <div className="accuracy-grid">
             <div className="accuracy-card">
               <span className="field-label">White accuracy</span>
