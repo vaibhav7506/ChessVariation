@@ -373,8 +373,9 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
           </div>
         </div>
 
-        <div className="board-wrapper">
-          <div className="board-grid" role="grid" aria-label="Online chess board">
+          <div className="board-bezel">
+            <div className="board-wrapper">
+              <div className="board-grid" role="grid" aria-label="Online chess board">
             {displaySquares.map((sq, idx) => {
               const piece = room.view.board[sq] ?? null;
               const isDark = !isLightSquare(sq);
@@ -453,7 +454,8 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               </div>
             </div>
           )}
-        </div>
+            </div>
+          </div>
 
         <div className={`player-strip${myTurn ? ' player-strip--active' : ''}`}>
           <div className="player-meta">
@@ -469,15 +471,33 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
 
       <aside className="side-panel">
         <section className="panel-card">
-          <h2 className="panel-title">Room {room.roomCode}</h2>
-          <p className="help-text">
-            {room.rulesetId === 'hidden-queen' ? 'Hidden Queen' : 'Standard'} · Share code{' '}
-            <strong className="mono">{room.roomCode}</strong>
-          </p>
-          <div className="controls-row">
+          <div className="console-pill-row">
+            <h2 className="panel-title">Online Room</h2>
+            <span className={`badge${room.rulesetId === 'hidden-queen' ? ' badge--accent' : ''}`}>
+              {room.rulesetId === 'hidden-queen' ? 'Hidden Queen' : 'Standard'}
+            </span>
+          </div>
+          <div className="room-ticket">
+            <span className="room-ticket-code">
+              {room.roomCode.length === 6
+                ? `${room.roomCode.slice(0, 3)}-${room.roomCode.slice(3)}`
+                : room.roomCode}
+            </span>
             <button type="button" className="btn btn-sm" onClick={props.onCopyLink}>
-              {props.copied ? 'Link copied' : 'Copy invite link'}
+              {props.copied ? 'Copied' : 'Copy link'}
             </button>
+          </div>
+          <div className="seat-pills">
+            <span className={`seat-pill${room.connected.w ? ' seat-pill--ready' : ''}`}>
+              <span className="seat-pill-dot" aria-hidden="true" />
+              White {room.connected.w ? 'ready' : 'offline'}
+            </span>
+            <span className={`seat-pill${room.connected.b ? ' seat-pill--ready' : ''}`}>
+              <span className="seat-pill-dot" aria-hidden="true" />
+              Black {room.connected.b ? 'ready' : 'waiting'}
+            </span>
+          </div>
+          <div className="controls-row">
             <button type="button" className="btn btn-sm" onClick={props.onExit}>
               Leave room
             </button>

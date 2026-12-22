@@ -1,4 +1,4 @@
-import type { Color } from '@hidden-queen/engine';
+import { squareToAlgebraic, type Color } from '@hidden-queen/engine';
 import { useEffect, useState } from 'react';
 import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
@@ -10,10 +10,26 @@ import { LiveAnnouncer } from './components/LiveAnnouncer.js';
 import { ModeSelect } from './components/ModeSelect.js';
 import { MoveList } from './components/MoveList.js';
 import { OnlineRoomView } from './components/OnlineRoomView.js';
-import { PieceSprite } from './components/PieceSprite.js';
+import { ChessPiece, PieceSprite } from './components/PieceSprite.js';
 import { ReviewPanel } from './components/ReviewPanel.js';
 import { CurtainOverlay, SecretSetupBanner } from './components/SecretSetupOverlay.js';
 import { GameProvider, useGame } from './game/GameContext.js';
+
+type ThemeId = 'linen-sage' | 'warm-walnut' | 'obsidian-slate';
+
+const THEME_STORAGE_KEY = 'hq-board-theme';
+
+function loadThemePreference(): ThemeId {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'warm-walnut' || saved === 'obsidian-slate' || saved === 'linen-sage') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'linen-sage';
+}
 
 function PlayerStrip({ color }: { readonly color: Color }) {
   const { snapshot } = useGame();
@@ -43,6 +59,38 @@ function PlayerStrip({ color }: { readonly color: Color }) {
   );
 }
 
+function MatchConsoleHeader() {
+  const { snapshot } = useGame();
+  const { mode, opponentType, botDifficulty, setupPhase, view, timeoutWinner } = snapshot;
+  const isFinished = timeoutWinner !== null || view.status.status !== 'ongoing';
+
+  const modeLabel = mode === 'hidden-queen' ? 'Hidden Queen' : 'Standard';
+  const oppLabel = opponentType === 'bot' ? 'vs Bot' : 'Pass & Play';
+  const statusLine = isFinished
+    ? 'Match complete'
+    : setupPhase === 'pick-white'
+      ? 'White secretly choosing pawn…'
+      : setupPhase === 'pick-black'
+        ? 'Black secretly choosing pawn…'
+        : snapshot.botThinking
+          ? `Bot thinking (depth ${botDifficulty.maxDepth})…`
+          : `${view.turn === 'w' ? 'White' : 'Black'} to move${view.inCheck ? ' — in check' : ''}`;
+
+  return (
+    <div className="console-header">
+      <div className="console-pill-row">
+        <span className={`badge${mode === 'hidden-queen' ? ' badge--accent' : ''}`}>
+          {modeLabel} · {oppLabel}
+        </span>
+        {view.moveCount > 0 && (
+          <span className="help-text mono">Ply {view.moveCount}</span>
+        )}
+      </div>
+      <p className="console-status">{statusLine}</p>
+    </div>
+  );
+}
+
 function GameWorkspace() {
   const { snapshot } = useGame();
   const isPickingBlack = snapshot.setupPhase === 'pick-black';
@@ -54,6 +102,7 @@ function GameWorkspace() {
         : snapshot.flipped;
   const topColor: Color = effectiveFlipped ? 'w' : 'b';
   const bottomColor: Color = effectiveFlipped ? 'b' : 'w';
+  const reveal = snapshot.latestRevealEvent;
 
   return (
     <main className="game-layout">
@@ -65,10 +114,12 @@ function GameWorkspace() {
       </div>
 
       <aside className="side-panel" aria-label="Game panel">
+        <MatchConsoleHeader />
         <SecretSetupBanner />
-        {snapshot.botThinking && (
-          <div className="inline-prompt" role="status" aria-live="polite">
-            <span>Bot thinking (depth {snapshot.botDifficulty.maxDepth})…</span>
+        {reveal !== null && (
+          <div className="reveal-toast" role="status" aria-live="polite">
+            {reveal.color === 'w' ? 'White' : 'Black'}&apos;s Secret Queen revealed on{' '}
+            <span className="mono">{squareToAlgebraic(reveal.square)}</span>
           </div>
         )}
         {snapshot.botError !== null && (
@@ -78,9 +129,9 @@ function GameWorkspace() {
         )}
         <GameOverBanner />
         <ReviewPanel />
-        <GameControls />
         <MoveList />
         {snapshot.setupPhase === 'active' && !snapshot.review.open && <KeyboardMoveInput />}
+        <GameControls />
       </aside>
     </main>
   );
@@ -88,6 +139,7 @@ function GameWorkspace() {
 
 function AppContent() {
   const { snapshot, muted, toggleMute } = useGame();
+  const [theme, setTheme] = useState<ThemeId>(() => loadThemePreference());
   const [highContrast, setHighContrast] = useState(false);
   const [onlineState, setOnlineState] = useState<{
     readonly ruleset: 'standard' | 'hidden-queen';
@@ -105,12 +157,14 @@ function AppContent() {
   });
 
   useEffect(() => {
-    if (highContrast) {
-      document.documentElement.setAttribute('data-theme', 'high-contrast');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
+    const applied = highContrast ? 'high-contrast' : theme;
+    document.documentElement.setAttribute('data-theme', applied);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors.
     }
-  }, [highContrast]);
+  }, [theme, highContrast]);
 
   return (
     <div className="app-shell">
@@ -118,6 +172,9 @@ function AppContent() {
       <LiveAnnouncer />
       <header className="app-header">
         <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <ChessPiece color="w" role="q" small />
+          </span>
           <h1 className="brand-title">Hidden Queen</h1>
           <span className="brand-subtitle">
             {onlineState !== null
@@ -128,6 +185,22 @@ function AppContent() {
           </span>
         </div>
         <div className="header-actions">
+          <label htmlFor="theme-select" className="sr-only">
+            Board theme
+          </label>
+          <select
+            id="theme-select"
+            className="theme-select"
+            value={theme}
+            disabled={highContrast}
+            onChange={(e) => {
+              setTheme(e.target.value as ThemeId);
+            }}
+          >
+            <option value="linen-sage">Linen &amp; Sage</option>
+            <option value="warm-walnut">Warm Walnut</option>
+            <option value="obsidian-slate">Obsidian Slate</option>
+          </select>
           <button
             type="button"
             className="btn btn-sm"

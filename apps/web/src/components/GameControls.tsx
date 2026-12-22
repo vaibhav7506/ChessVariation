@@ -6,6 +6,7 @@ export function GameControls() {
     mode,
     setupPhase,
     remindMeEnabled,
+    peeking,
     view,
     timeoutWinner,
     drawOfferFrom,
@@ -30,7 +31,7 @@ export function GameControls() {
         Controls
       </h2>
 
-      <div className="controls-row">
+      <div className="controls-grid">
         <button
           type="button"
           className="btn btn-sm"
@@ -38,32 +39,26 @@ export function GameControls() {
             dispatch({ type: 'flip-board' });
           }}
         >
-          Flip board
+          <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M5 3v10M5 3L2.5 5.5M5 3l2.5 2.5M11 13V3m0 10l-2.5-2.5M11 13l2.5-2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>Flip board</span>
         </button>
 
         {isActive && !isFinished && (
-          <>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={drawOfferFrom !== null}
-              onClick={() => {
-                dispatch({ type: 'offer-draw' });
-              }}
-            >
-              Offer draw
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger"
-              disabled={confirmingResign}
-              onClick={() => {
-                dispatch({ type: 'request-resign' });
-              }}
-            >
-              Resign
-            </button>
-          </>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={drawOfferFrom !== null}
+            onClick={() => {
+              dispatch({ type: 'offer-draw' });
+            }}
+          >
+            <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M3 6h10M3 10h10" strokeLinecap="round" />
+            </svg>
+            <span>Offer draw</span>
+          </button>
         )}
 
         <button
@@ -77,7 +72,10 @@ export function GameControls() {
             });
           }}
         >
-          New game
+          <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5V6H9.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>New game</span>
         </button>
 
         <button
@@ -87,8 +85,31 @@ export function GameControls() {
             dispatch({ type: 'return-to-menu' });
           }}
         >
-          Modes
+          <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.8" />
+            <rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8" />
+            <rect x="2.5" y="9" width="4.5" height="4.5" rx="0.8" />
+            <rect x="9" y="9" width="4.5" height="4.5" rx="0.8" />
+          </svg>
+          <span>Modes</span>
         </button>
+
+        {isActive && !isFinished && (
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            disabled={confirmingResign}
+            style={{ gridColumn: '1 / -1' }}
+            onClick={() => {
+              dispatch({ type: 'request-resign' });
+            }}
+          >
+            <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M4 13.5V2.5M4 3h7l-1.5 2.5L11 8H4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Resign</span>
+          </button>
+        )}
       </div>
 
       {mode === 'hidden-queen' && isActive && !isFinished && (
@@ -106,7 +127,7 @@ export function GameControls() {
           {remindMeEnabled && canPeekOwn && (
             <button
               type="button"
-              className="btn btn-sm"
+              className={`btn btn-sm peek-btn${peeking ? ' peek-btn--active' : ''}`}
               onPointerDown={() => {
                 dispatch({ type: 'set-peeking', peeking: true });
               }}
@@ -133,7 +154,10 @@ export function GameControls() {
                 dispatch({ type: 'set-peeking', peeking: false });
               }}
             >
-              Hold to peek ({currentTurnLabel})
+              <span className="peek-btn-fill" aria-hidden="true" />
+              <span className="peek-btn-label">
+                Hold to peek ({currentTurnLabel})
+              </span>
             </button>
           )}
         </div>

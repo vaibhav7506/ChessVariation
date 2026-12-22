@@ -60,7 +60,7 @@ export function MoveList() {
             <tbody>
               {rows.map((row) => (
                 <Fragment key={row.num}>
-                  <tr>
+                  <tr className="move-row-zebra">
                     <td className="move-num">{row.num}.</td>
                     <td
                       className={row.wIdx === lastIdx ? 'move-cell--latest' : undefined}

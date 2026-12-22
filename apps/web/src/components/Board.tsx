@@ -320,7 +320,8 @@ export function Board() {
   };
 
   return (
-    <div className="board-wrapper">
+    <div className="board-bezel">
+      <div className="board-wrapper">
       <div
         ref={gridRef}
         className="board-grid"
@@ -496,6 +497,7 @@ export function Board() {
       )}
 
       {pendingPromotion !== null && <PromotionPicker color={view.turn} />}
+      </div>
     </div>
   );
 }

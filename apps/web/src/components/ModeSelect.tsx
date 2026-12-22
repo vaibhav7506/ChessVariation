@@ -9,6 +9,7 @@ import {
   type GameModeId,
   type OpponentType,
 } from '../game/gameTypes.js';
+import { ChessPiece } from './PieceSprite.js';
 
 export function ModeSelect({
   onOpenOnline,
@@ -33,10 +34,38 @@ export function ModeSelect({
   return (
     <main className="mode-page">
       <div className="mode-container">
-        <h2 className="mode-heading">Choose a game mode</h2>
-        <p className="mode-lead">
-          Play face to face or against the custom TypeScript search bot. Every rule runs in one pure engine.
-        </p>
+        <div className="mode-hero">
+          <div className="mode-hero-copy">
+            <p className="mode-kicker">Hidden-information chess variant</p>
+            <h2 className="mode-heading">Choose a game mode</h2>
+            <p className="mode-lead">
+              Play face to face, challenge the custom TypeScript search bot, or share a live room
+              code. One pure rules engine enforces legality and projects viewer-safe state.
+            </p>
+          </div>
+
+          <div className="reveal-diagram" aria-hidden="true">
+            <span className="diagram-label">How the secret pawn works</span>
+            <div className="diagram-stage">
+              <div className="diagram-tile">
+                <ChessPiece color="w" role="p" />
+              </div>
+              <div className="diagram-arrow">
+                <svg viewBox="0 0 36 12" width="36" height="12" fill="none">
+                  <line x1="2" y1="6" x2="30" y2="6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  <polyline points="25 2 32 6 25 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Reveal</span>
+              </div>
+              <div className="diagram-tile diagram-tile--dark diagram-tile--revealed">
+                <ChessPiece color="w" role="q" />
+              </div>
+            </div>
+            <p className="diagram-caption">
+              Looks and attacks strictly as a pawn until a queen move, check, capture, or rank-8 promotion reveals it.
+            </p>
+          </div>
+        </div>
 
         <div className="mode-grid" role="radiogroup" aria-label="Game mode">
           <button
@@ -56,6 +85,11 @@ export function ModeSelect({
               Classical chess with castling, en passant, promotion, threefold repetition,
               fifty-move rule, and insufficient material detection.
             </p>
+            <div className="rule-pills">
+              <span className="rule-pill">Perft verified</span>
+              <span className="rule-pill">FEN / PGN</span>
+              <span className="rule-pill">Promotion picker</span>
+            </div>
           </button>
 
           <button
@@ -69,16 +103,21 @@ export function ModeSelect({
           >
             <div className="mode-card-header">
               <h3 className="mode-card-title">Hidden Queen</h3>
-              <span className="badge">Variant</span>
+              <span className="badge badge--accent">Variant</span>
             </div>
             <p className="mode-card-desc">
               Each player secretly designates one pawn as a hidden queen. It moves as a pawn
               until revealed by a queen move, check, capture, or promotion.
             </p>
+            <div className="rule-pills">
+              <span className="rule-pill">No marker</span>
+              <span className="rule-pill">Pawn-only while hidden</span>
+              <span className="rule-pill">1 → 9 material shift</span>
+            </div>
           </button>
         </div>
 
-        <div className="mode-setup-bar mode-setup-stack">
+        <div className="mode-setup-bar">
           <div className="setup-options-row">
             <div className="field-group">
               <span className="field-label">Opponent</span>
@@ -181,14 +220,15 @@ export function ModeSelect({
           </div>
 
           <div className="mode-start-row">
-            {opponentType === 'bot' && (
-              <p className="help-text">
-                Custom alpha-beta TS engine running in a Web Worker (zero GPL deps).
-                {selectedMode === 'hidden-queen'
-                  ? ' Uses determinization over PlayerView only.'
-                  : ''}
-              </p>
-            )}
+            <p className="help-text">
+              {opponentType === 'bot'
+                ? `Custom alpha-beta TS engine in a Web Worker (zero GPL deps).${
+                    selectedMode === 'hidden-queen'
+                      ? ' Uses determinization over PlayerView only.'
+                      : ''
+                  }`
+                : 'Keyboard navigation, screen-reader announcements, and post-game review included.'}
+            </p>
             <div className="controls-row">
               {onOpenOnline !== undefined && (
                 <button

@@ -127,4 +127,16 @@ describe('Standard chess UI & pass-and-play', () => {
     expect(screen.getByRole('heading', { name: 'Game resigned' })).toBeInTheDocument();
     expect(screen.getByText('White resigned. Black wins.', { selector: 'p' })).toBeInTheDocument();
   });
+
+  it('switches between curated board themes via CSS data-theme', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const select = screen.getByLabelText('Board theme');
+    await user.selectOptions(select, 'warm-walnut');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'warm-walnut');
+
+    await user.selectOptions(select, 'obsidian-slate');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'obsidian-slate');
+  });
 });

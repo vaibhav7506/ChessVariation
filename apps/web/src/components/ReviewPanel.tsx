@@ -1,5 +1,8 @@
 import { cpToWinProb, type MoveClassification } from '@hidden-queen/engine';
+import { useState } from 'react';
 import { useGame } from '../game/GameContext.js';
+
+type CurveFilter = 'both' | 'truth' | 'belief';
 
 const CLASS_LABEL: Record<MoveClassification, string> = {
   best: 'Best',
@@ -18,6 +21,7 @@ function formatEval(cp: number): string {
 
 export function ReviewPanel() {
   const { snapshot, dispatch, startReview, cancelReview } = useGame();
+  const [curveFilter, setCurveFilter] = useState<CurveFilter>('both');
   const { review, view } = snapshot;
 
   if (!review.open) {
@@ -96,23 +100,73 @@ export function ReviewPanel() {
           <p className="review-honesty-note">
             Analyzed at <strong>depth {report.searchDepth}</strong> (material + piece-square tables).
             Shallow search can miss long-range tactics, so treat &ldquo;mistake&rdquo; and
-            &ldquo;blunder&rdquo; tags as rough hints. Select any ply to see the best-move arrow on the board.
+            &ldquo;blunder&rdquo; tags as rough hints. Select or hover any point on the graph to
+            inspect the position and best-move arrow.
           </p>
+
           <div className="accuracy-grid">
             <div className="accuracy-card">
               <span className="field-label">White accuracy</span>
               <span className="accuracy-value">{report.accuracy.w.toFixed(1)}%</span>
+              <div className="accuracy-meter" aria-hidden="true">
+                <div
+                  className="accuracy-meter-fill"
+                  style={{ width: `${Math.max(2, Math.min(100, report.accuracy.w))}%` }}
+                />
+              </div>
             </div>
             <div className="accuracy-card">
               <span className="field-label">Black accuracy</span>
               <span className="accuracy-value">{report.accuracy.b.toFixed(1)}%</span>
+              <div className="accuracy-meter" aria-hidden="true">
+                <div
+                  className="accuracy-meter-fill"
+                  style={{ width: `${Math.max(2, Math.min(100, report.accuracy.b))}%` }}
+                />
+              </div>
             </div>
           </div>
+
+          {isHQ && (
+            <div className="segmented-toggle" role="group" aria-label="Evaluation curve">
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={curveFilter === 'both'}
+                onClick={() => {
+                  setCurveFilter('both');
+                }}
+              >
+                Both
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={curveFilter === 'belief'}
+                onClick={() => {
+                  setCurveFilter('belief');
+                }}
+              >
+                Player View
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={curveFilter === 'truth'}
+                onClick={() => {
+                  setCurveFilter('truth');
+                }}
+              >
+                Full Truth
+              </button>
+            </div>
+          )}
 
           <EvalGraph
             moves={report.moves}
             selectedPly={review.selectedPly}
-            showBelief={isHQ}
+            showTruth={!isHQ || curveFilter !== 'belief'}
+            showBelief={isHQ && curveFilter !== 'truth'}
             onSelectPly={(ply) => {
               dispatch({ type: 'select-review-ply', ply });
             }}
@@ -205,35 +259,46 @@ interface EvalGraphProps {
     readonly beliefEvalAfterWhiteCp?: number;
   }[];
   readonly selectedPly: number | null;
+  readonly showTruth: boolean;
   readonly showBelief: boolean;
   readonly onSelectPly: (ply: number) => void;
 }
 
-function EvalGraph({ moves, selectedPly, showBelief, onSelectPly }: EvalGraphProps) {
+function EvalGraph({
+  moves,
+  selectedPly,
+  showTruth,
+  showBelief,
+  onSelectPly,
+}: EvalGraphProps) {
   if (moves.length === 0) {
     return null;
   }
   const width = 300;
-  const height = 96;
-  const stepX = moves.length > 1 ? width / (moves.length - 1) : 0;
+  const height = 108;
+  const padX = 8;
+  const innerW = width - padX * 2;
+  const stepX = moves.length > 1 ? innerW / (moves.length - 1) : 0;
 
+  const toX = (i: number) => padX + (moves.length > 1 ? i * stepX : innerW / 2);
   const toY = (wp: number) => height - (wp / 100) * height;
-  const truthPoints = moves
-    .map((m, i) => `${(i * stepX).toFixed(1)},${toY(m.winProbAfterWhite).toFixed(1)}`)
-    .join(' ');
-  const truthArea = `0,${height} ${truthPoints} ${width},${height}`;
 
-  const beliefPoints = showBelief
-    ? moves
-        .map((m, i) => {
-          const wp =
-            m.beliefEvalAfterWhiteCp !== undefined
-              ? cpToWinProb(m.beliefEvalAfterWhiteCp)
-              : m.winProbAfterWhite;
-          return `${(i * stepX).toFixed(1)},${toY(wp).toFixed(1)}`;
-        })
-        .join(' ')
-    : '';
+  const truthPoints = moves
+    .map((m, i) => `${toX(i).toFixed(1)},${toY(m.winProbAfterWhite).toFixed(1)}`)
+    .join(' ');
+  const truthArea = `${toX(0).toFixed(1)},${height} ${truthPoints} ${toX(moves.length - 1).toFixed(1)},${height}`;
+
+  const beliefPoints = moves
+    .map((m, i) => {
+      const wp =
+        m.beliefEvalAfterWhiteCp !== undefined
+          ? cpToWinProb(m.beliefEvalAfterWhiteCp)
+          : m.winProbAfterWhite;
+      return `${toX(i).toFixed(1)},${toY(wp).toFixed(1)}`;
+    })
+    .join(' ');
+
+  const selIdx = moves.findIndex((m) => m.ply === selectedPly);
 
   return (
     <div className="eval-graph-wrap">
@@ -242,38 +307,64 @@ function EvalGraph({ moves, selectedPly, showBelief, onSelectPly }: EvalGraphPro
         className="eval-graph"
         role="img"
         aria-label={
-          showBelief
+          showBelief && showTruth
             ? 'Evaluation graph showing truth (solid) and player belief (dashed)'
             : 'Evaluation graph'
         }
       >
+        {/* Subtle gridlines */}
+        <line x1={0} y1={height * 0.25} x2={width} y2={height * 0.25} stroke="var(--hq-border)" strokeWidth={0.75} />
+        <line x1={0} y1={height * 0.75} x2={width} y2={height * 0.75} stroke="var(--hq-border)" strokeWidth={0.75} />
+        {/* Zero-eval midline */}
         <line
           x1={0}
           y1={height / 2}
           x2={width}
           y2={height / 2}
-          stroke="#9f9a8f"
+          stroke="var(--hq-border-strong)"
           strokeWidth={1}
           strokeDasharray="3 3"
         />
-        <polygon points={truthArea} fill="rgba(31, 35, 40, 0.12)" />
-        <polyline
-          points={truthPoints}
-          fill="none"
-          stroke="#1f2328"
-          strokeWidth={2}
-        />
+        <text x={4} y={height / 2 - 4} fill="var(--hq-text-subtle)" fontSize="8" fontFamily="monospace">
+          0.0
+        </text>
+
+        {selIdx >= 0 && (
+          <line
+            x1={toX(selIdx)}
+            y1={0}
+            x2={toX(selIdx)}
+            y2={height}
+            stroke="var(--hq-accent)"
+            strokeWidth={1}
+            strokeOpacity={0.55}
+          />
+        )}
+
+        {showTruth && (
+          <>
+            <polygon points={truthArea} fill="var(--hq-text)" fillOpacity={0.1} />
+            <polyline
+              points={truthPoints}
+              fill="none"
+              stroke="var(--hq-text)"
+              strokeWidth={2}
+            />
+          </>
+        )}
+
         {showBelief && (
           <polyline
             points={beliefPoints}
             fill="none"
-            stroke="#8a5a1b"
-            strokeWidth={1.75}
+            stroke="var(--hq-accent)"
+            strokeWidth={1.85}
             strokeDasharray="4 3"
           />
         )}
+
         {moves.map((m, i) => {
-          const cx = i * stepX;
+          const cx = toX(i);
           const cy = toY(m.winProbAfterWhite);
           const isSel = selectedPly === m.ply;
           return (
@@ -282,8 +373,11 @@ function EvalGraph({ moves, selectedPly, showBelief, onSelectPly }: EvalGraphPro
               cx={cx}
               cy={cy}
               r={isSel ? 4.5 : 3}
-              fill={isSel ? '#8a5a1b' : '#1f2328'}
+              fill={isSel ? 'var(--hq-accent)' : 'var(--hq-text)'}
               style={{ cursor: 'pointer' }}
+              onMouseEnter={() => {
+                onSelectPly(m.ply);
+              }}
               onClick={() => {
                 onSelectPly(m.ply);
               }}
@@ -291,14 +385,18 @@ function EvalGraph({ moves, selectedPly, showBelief, onSelectPly }: EvalGraphPro
           );
         })}
       </svg>
-      {showBelief && (
+      {(showBelief || showTruth) && (
         <p className="eval-legend">
-          <span>
-            <strong className="legend-solid">—</strong> Truth
-          </span>
-          <span>
-            <strong className="legend-dash">- -</strong> Player belief
-          </span>
+          {showTruth && (
+            <span>
+              <strong className="legend-solid">—</strong> Truth
+            </span>
+          )}
+          {showBelief && (
+            <span>
+              <strong className="legend-dash">- -</strong> Player belief
+            </span>
+          )}
         </p>
       )}
     </div>
