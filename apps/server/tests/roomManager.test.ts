@@ -166,4 +166,50 @@ describe('RoomManager authoritative server', () => {
       });
     }
   });
+
+  it('rejects a Hidden Queen self-check move, reveals the secret pawn to both seats, and keeps the turn', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('w', 'hidden-queen');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    manager.joinRoom('b', code);
+    manager.pickSecretPawn('w', asPieceId('w-p-e2'));
+    manager.pickSecretPawn('b', asPieceId('b-p-d7'));
+
+    // 1. e4 e5  2. d4 -> both hidden (e5 blocks e4->e8)
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('e2'), to: algebraicToSquare('e4') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('b', { from: algebraicToSquare('e7'), to: algebraicToSquare('e5') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('d2'), to: algebraicToSquare('d4') }).ok,
+    ).toBe(true);
+
+    // 2... exd4 opens the e-file, exposing Ke8 to White's hidden secret pawn on e4!
+    const rejected = manager.makeMove('b', {
+      from: algebraicToSquare('e5'),
+      to: algebraicToSquare('d4'),
+    });
+    expect(rejected.ok).toBe(false);
+
+    // Both seats receive room-state with White's secret queen NOW revealed and turn STILL Black.
+    const errEnv = rejected.envelopes.find((e) => e.message.type === 'error');
+    expect(errEnv?.message.type).toBe('error');
+    if (errEnv?.message.type === 'error') {
+      expect(errEnv.message.code).toBe('HIDDEN_QUEEN_CHECK');
+    }
+    const bState = rejected.envelopes.find(
+      (e) => e.connectionId === 'b' && e.message.type === 'room-state',
+    );
+    expect(bState?.message.type).toBe('room-state');
+    if (bState?.message.type === 'room-state') {
+      expect(bState.message.payload.view.turn).toBe('b');
+      expect(bState.message.payload.view.publicVariantState?.revealed.w).toBe(true);
+      expect(
+        bState.message.payload.view.board[algebraicToSquare('e4')]?.role,
+      ).toBe('q');
+    }
+  });
 });

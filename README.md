@@ -6,21 +6,26 @@ A chess web application built around a custom **hidden-information variant**. Bo
 
 In **Hidden Queen**, each player secretly designates **one of their pawns** before move 1 as a **Secret Queen** (worth 9 points). While hidden:
 
-- It looks, moves, blocks, and attacks **strictly as a normal pawn** for all legality purposes — the opponent's king is never constrained by an invisible queen, and nothing leaks.
-- Normal single pushes, double pushes, diagonal captures, en passant captures *by* the secret pawn, and discovered checks *through* it do **not** reveal it.
+- It moves, blocks, and captures **as a normal pawn** (unless its owner plays a queen-style reveal move).
+- For **king-safety and check detection**, it counts as a **queen**. Any direct or **discovered queen-line check** reveals it immediately as check.
+- If a player attempts a move that leaves their own king in check from an unrevealed secret pawn (including castling through its line), the host/server **rejects the move**, **publicly reveals** the secret pawn, keeps the turn, and lets the player choose another move.
+- Normal single pushes, double pushes, diagonal captures, and en passant captures *by* the secret pawn do **not** reveal it unless they give queen-line check.
+- Enemy king squares are **never** a legal capture target (verified across 1,000-game seeded fuzz tests for both Standard and Hidden Queen).
 
 A hidden queen **reveals permanently** (with an animation and a move-list entry) when:
 
 1. Its owner plays a non-pawn queen move (multi-square slide, sideways/backwards move, diagonal to an empty square, or straight-ahead capture).
-2. It gives check to the enemy king via a normal pawn move (the resulting check immediately becomes a queen check).
-3. It reaches the promotion rank (auto-reveals as a queen with no promotion choice).
-4. It is captured while hidden (including en passant capture — it reveals at capture and counts as a captured queen worth 9).
+2. It attacks the enemy king along a **queen line** (directly or via a **discovered attack**).
+3. The opponent attempts a move that leaves their own king in check from it (the move is rejected and the piece reveals immediately).
+4. It reaches the promotion rank (auto-reveals as a queen with no promotion choice).
+5. It is captured while hidden (including en passant capture — it reveals at capture and counts as a captured queen worth 9).
 
 Additional enforced invariants:
 
 - Reveal moves cannot leave the owner's king in check.
 - Threefold repetition hashes only the public board and castling/effective en passant rights, so repetition checks never leak secrets.
 - Non-capture queen-style reveal moves reset the halfmove clock as an irreversible event.
+- Authoritative legality uses `FullState` on the host/server (`tryApplyMove` + `validateMove` hook); `PlayerView`-only code (UI hints and the bot) stays consistent via determinization.
 
 ## Architecture: State Projection & Hidden Information
 

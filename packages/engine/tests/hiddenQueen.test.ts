@@ -12,6 +12,7 @@ import {
   project,
   standardRuleset,
   START_FEN,
+  tryApplyMove,
 } from '../src/index.js';
 
 describe('Hidden Queen ruleset', () => {
@@ -160,25 +161,124 @@ describe('Hidden Queen ruleset', () => {
     expect(blackMoves).not.toContain(algebraicToSquare('f7'));
   });
 
-  it('does NOT give discovered queen check or reveal through a hidden secret pawn', () => {
-    // White secret pawn on e2, White knight on e4, Black king on e8. Moving knight away MUST NOT check Black!
+  it('reveals and gives queen check on discovered attack through a hidden secret pawn', () => {
+    // White secret pawn on e2, White knight on e4, Black king on e8.
+    // Moving the knight away opens the e-file -> MUST reveal e2 as a Queen and give check!
     const fen = '4k3/p7/8/8/4N3/8/4P3/4K3 w - - 0 1';
-    // Moving knight to c3 (not checking) must NOT discover a queen check through hidden e2 pawn
-    let s2 = createGame(hiddenQueenRuleset, {
+    let s = createGame(hiddenQueenRuleset, {
       fen,
       setupConfig: {
         whiteSecretPieceId: asPieceId('w-p-e2'),
         blackSecretPieceId: asPieceId('b-p-a7'),
       },
     });
-    s2 = applySanMove(s2, 'Nc3', hiddenQueenRuleset);
-    expect(s2.variantState.revealed.w).toBe(false);
-    expect(isInCheck(s2.board, 'b')).toBe(false);
-    // Black king is NOT constrained by the hidden e2 pawn along the e-file
-    const kingMoves = getLegalMoves(s2, hiddenQueenRuleset)
+    s = applySanMove(s, 'Nc3', hiddenQueenRuleset);
+    expect(s.variantState.revealed.w).toBe(true);
+    expect(s.board[algebraicToSquare('e2')]?.role).toBe('q');
+    expect(s.publicVariantState.revealEvents[0]?.reason).toBe('check');
+    expect(s.publicVariantState.revealEvents[0]?.square).toBe(
+      algebraicToSquare('e2'),
+    );
+    expect(isInCheck(s.board, 'b')).toBe(true);
+    expect(s.history[0]?.san).toBe('Nc3+');
+
+    // Black king MUST respond to the revealed queen check on the e-file
+    const kingMoves = getLegalMoves(s, hiddenQueenRuleset)
       .filter((m) => m.pieceRole === 'k')
       .map((m) => m.to);
-    expect(kingMoves).toContain(algebraicToSquare('e7'));
+    expect(kingMoves).not.toContain(algebraicToSquare('e7'));
+  });
+
+  it('rejects a move leaving own king in check from a hidden secret pawn, reveals it, and keeps the turn', () => {
+    // White secret pawn on e2 (hidden); Black king on e8; Black rook on e7 blocking the e-file.
+    // Black tries to move e7->b7 (exposing Ke8 to hidden queen e2) -> REJECT, reveal e2, keep turn = 'b'!
+    const fen = '4k3/p3r3/8/8/8/8/4P3/4K3 b - - 0 1';
+    const s = createGame(hiddenQueenRuleset, {
+      fen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-a7'),
+      },
+    });
+
+    const rejected = tryApplyMove(
+      s,
+      { from: algebraicToSquare('e7'), to: algebraicToSquare('b7') },
+      hiddenQueenRuleset,
+    );
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) {
+      expect(rejected.reason).toBe('hidden-queen-check');
+      expect(rejected.revealedPieceId).toBe('w-p-e2');
+      // Move was NOT applied: rook still on e7, still Black's turn, history unchanged
+      expect(rejected.state.turn).toBe('b');
+      expect(rejected.state.board[algebraicToSquare('e7')]?.role).toBe('r');
+      expect(rejected.state.history).toHaveLength(0);
+      // Enemy secret pawn IS now publicly revealed as a Queen on e2
+      expect(rejected.state.variantState.revealed.w).toBe(true);
+      expect(rejected.state.board[algebraicToSquare('e2')]?.role).toBe('q');
+      expect(rejected.state.publicVariantState.revealEvents[0]?.reason).toBe(
+        'king-safety',
+      );
+
+      // Now Black can immediately pick a legal move (moving Re7 off e-file is no longer even legal)
+      const nextLegal = getLegalMoves(rejected.state, hiddenQueenRuleset);
+      expect(
+        nextLegal.some(
+          (m) =>
+            m.from === algebraicToSquare('e7') &&
+            m.to === algebraicToSquare('b7'),
+        ),
+      ).toBe(false);
+      const validReply = tryApplyMove(
+        rejected.state,
+        { from: algebraicToSquare('e8'), to: algebraicToSquare('d8') },
+        hiddenQueenRuleset,
+      );
+      expect(validReply.ok).toBe(true);
+    }
+  });
+
+  it('rejects castling through a hidden secret pawn queen line and reveals it', () => {
+    // Black hidden secret pawn on f7 attacks f1 (transit square for White O-O).
+    const fen = '4k3/5p2/8/8/8/8/P7/R3K2R w KQ - 0 1';
+    const s = createGame(hiddenQueenRuleset, {
+      fen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-a2'),
+        blackSecretPieceId: asPieceId('b-p-f7'),
+      },
+    });
+    const res = tryApplyMove(
+      s,
+      { from: algebraicToSquare('e1'), to: algebraicToSquare('g1') },
+      hiddenQueenRuleset,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reason).toBe('hidden-queen-check');
+      expect(res.revealedPieceId).toBe('b-p-f7');
+      expect(res.state.turn).toBe('w');
+      expect(res.state.board[algebraicToSquare('e1')]?.role).toBe('k');
+      expect(res.state.board[algebraicToSquare('f7')]?.role).toBe('q');
+      expect(res.state.publicVariantState.revealEvents[0]?.reason).toBe(
+        'king-safety',
+      );
+    }
+  });
+
+  it('never generates the enemy king as a capture target', () => {
+    // Even if a hidden secret pawn sits right along a queen line to the enemy king
+    const fen = '4k3/p7/8/8/8/8/4P3/4K3 w - - 0 1';
+    const s = createGame(hiddenQueenRuleset, {
+      fen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-a7'),
+      },
+    });
+    const moves = getLegalMoves(s, hiddenQueenRuleset);
+    expect(moves.some((m) => m.capturedRole === 'k')).toBe(false);
   });
 
   it('reveals a hidden secret pawn when captured (normal or en passant) and scores it as a queen', () => {

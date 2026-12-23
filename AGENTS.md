@@ -35,17 +35,28 @@ vs bot, and (last phase) online rooms via a shareable room ID.
   default).
 
 ### WHILE HIDDEN
-- The secret pawn attacks, blocks and moves ONLY as a normal pawn for all
-  legality purposes (so the opponent's king is never constrained by an
-  invisible queen, and nothing leaks).
+- The secret pawn moves, blocks and captures ONLY as a normal pawn (except its
+  owner may voluntarily make a queen-style reveal move).
+- For **king-safety and check detection**, the hidden secret pawn counts as a
+  **QUEEN**. If it attacks the enemy king along a queen line (directly or by a
+  discovered attack), that is check and it reveals immediately.
+- If a player attempts a move that leaves their own king in check from a hidden
+  secret pawn (including castling through its line), **REJECT** the move,
+  publicly reveal the secret pawn, keep the turn, and let the player choose
+  another move.
+- Enemy king squares are **never** a legal capture target (the king is never
+  captured).
 
 ### REVEAL TRIGGERS
 Piece becomes a normal queen from then on, with an animation:
 1. The owner makes a move that is NOT a legal pawn move for that piece
    (e.g. sliding multiple squares, moving sideways/backwards, moving diagonally
    to an empty square, capturing straight ahead). Normal pawn moves, double
-   step and en passant do NOT reveal.
-2. The secret pawn gives check to the enemy king.
+   step and en passant do NOT reveal unless they give check.
+2. The secret pawn attacks the enemy king along a **queen line** (either by
+   moving itself or by a **discovered attack** when another piece moves).
+3. The opponent attempts a move leaving their own king in check from the hidden
+   secret pawn (move is rejected and the secret pawn reveals immediately).
 
 ### DEFAULT DECISIONS
 - Promotion: if the secret pawn reaches the last rank it is already a queen;
@@ -54,13 +65,14 @@ Piece becomes a normal queen from then on, with an animation:
   moment of capture.
 - Material: worth 1 while hidden, 9 once revealed (or captured-and-revealed).
 
-### ADDITIONAL DEFAULT ASSUMPTIONS (CONFIRM BEFORE PHASE 3)
+### CONFIRMED INVARIANTS
 - En passant capture of a hidden secret pawn reveals it at capture.
-- Normal pawn move giving check reveals immediately; the resulting check is a queen check.
-- Discovered check through a hidden secret pawn does NOT trigger reveal (it attacks only as a pawn while hidden).
-- Reveal moves cannot leave the owner's king in check.
+- Normal pawn move or discovered attack giving queen-line check reveals immediately; the resulting check is a queen check.
+- Self-check attempts against a hidden secret pawn are rejected, reveal the secret pawn publicly, and let the player pick another move.
+- Enemy king is never captured (enforced in `getLegalMoves`, `generateMoves`, and verified via 1,000-game seeded fuzz tests per ruleset).
 - Threefold repetition compares public board/rights only so secrets never leak.
 - Non-capture reveal via a queen-style move resets the halfmove clock as an irreversible event.
+- Host/server validates legality with `FullState`; `PlayerView`-only code (UI hints, bot) stays consistent via determinization.
 
 ## ARCHITECTURE PRINCIPLES
 - ONE custom TypeScript rules engine for all modes. Modes are "rulesets" that
