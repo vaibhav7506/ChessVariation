@@ -118,8 +118,11 @@ function GameWorkspace() {
         <SecretSetupBanner />
         {reveal !== null && (
           <div className="reveal-toast" role="status" aria-live="polite">
-            {reveal.color === 'w' ? 'White' : 'Black'}&apos;s Secret Queen revealed on{' '}
+            {reveal.reason === 'king-safety'
+              ? `Move rejected — ${reveal.color === 'w' ? 'White' : 'Black'}'s Secret Queen revealed on `
+              : `${reveal.color === 'w' ? 'White' : 'Black'}'s Secret Queen revealed on `}
             <span className="mono">{squareToAlgebraic(reveal.square)}</span>
+            {reveal.reason === 'king-safety' ? '. Choose another move.' : ''}
           </div>
         )}
         {snapshot.botError !== null && (

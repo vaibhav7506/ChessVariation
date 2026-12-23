@@ -1,18 +1,19 @@
 import {
   algebraicToSquare,
-  applyMove,
   applySanMove,
   createGame,
   drawByAgreement,
   formatUci,
   getLegalMoves,
   hiddenQueenRuleset,
+  MoveRejectedError,
   oppositeColor,
   pickBotSecretPawn,
   project,
   resign,
   squareToAlgebraic,
   standardRuleset,
+  tryApplyMove,
   type Color,
   type FullState,
   type GameResult,
@@ -159,6 +160,8 @@ export function describeRevealReason(reason: RevealReason): string {
       return 'queen move';
     case 'check':
       return 'gave check';
+    case 'king-safety':
+      return 'stopped illegal move';
     case 'promotion':
       return 'promotion';
     case 'captured':
@@ -212,16 +215,6 @@ function getLegalForActive(active: ActiveFullState): readonly Move[] {
     return getLegalMoves(active.state, standardRuleset);
   }
   return getLegalMoves(active.state, hiddenQueenRuleset);
-}
-
-function applyMoveToActive(active: ActiveFullState, move: Move): ActiveFullState {
-  if (active.kind === 'standard') {
-    return { kind: 'standard', state: applyMove(active.state, move, standardRuleset) };
-  }
-  return {
-    kind: 'hidden-queen',
-    state: applyMove(active.state, move, hiddenQueenRuleset),
-  };
 }
 
 function applySanToActive(active: ActiveFullState, san: string): ActiveFullState {
@@ -401,7 +394,35 @@ function commitMove(
 ): ControllerState {
   const prevActive = state.activeState;
   const prevBase = getBaseState(prevActive);
-  const nextActive = applyMoveToActive(prevActive, move);
+  const applied =
+    prevActive.kind === 'standard'
+      ? (() => {
+          const r = tryApplyMove(prevActive.state, move, standardRuleset);
+          return r.ok
+            ? { ok: true as const, active: { kind: 'standard' as const, state: r.state } }
+            : { ok: false as const, active: { kind: 'standard' as const, state: r.state }, message: r.message, reason: r.reason };
+        })()
+      : (() => {
+          const r = tryApplyMove(prevActive.state, move, hiddenQueenRuleset);
+          return r.ok
+            ? { ok: true as const, active: { kind: 'hidden-queen' as const, state: r.state } }
+            : { ok: false as const, active: { kind: 'hidden-queen' as const, state: r.state }, message: r.message, reason: r.reason };
+        })();
+
+  if (!applied.ok) {
+    return {
+      ...state,
+      activeState: applied.active,
+      legalMoves: getLegalForActive(applied.active),
+      selectedSquare: null,
+      pendingPromotion: null,
+      peeking: false,
+      announcement: applied.message,
+      sanError: applied.message,
+    };
+  }
+
+  const nextActive = applied.active;
   const nextBase = getBaseState(nextActive);
   const nextLegal = getLegalForActive(nextActive);
   const nextClock = advanceClockOnMove(
@@ -781,6 +802,25 @@ export function gameReducer(
           sanError: null,
         };
       } catch (err) {
+        if (err instanceof MoveRejectedError && state.activeState.kind === 'hidden-queen') {
+          const revealedActive: ActiveFullState = {
+            kind: 'hidden-queen',
+            state: err.nextState as FullState<
+              HiddenQueenVariantState,
+              HiddenQueenPublicVariantState
+            >,
+          };
+          return {
+            ...state,
+            activeState: revealedActive,
+            legalMoves: getLegalForActive(revealedActive),
+            selectedSquare: null,
+            pendingPromotion: null,
+            peeking: false,
+            announcement: err.message,
+            sanError: err.message,
+          };
+        }
         const message = err instanceof Error ? err.message : 'Invalid move';
         return { ...state, sanError: message };
       }

@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import {
-  applyMove,
   createGame,
   drawByAgreement,
   getLegalMoves,
@@ -9,6 +8,7 @@ import {
   project,
   resign,
   standardRuleset,
+  tryApplyMove,
   type Color,
   type FullState,
   type HiddenQueenPublicVariantState,
@@ -481,38 +481,57 @@ export class RoomManager {
       return errorEnvelope(connectionId, 'NOT_YOUR_TURN', 'It is not your turn.');
     }
 
-    try {
-      const moveInput =
-        input.promotion !== undefined
-          ? { from: input.from, to: input.to, promotion: input.promotion }
-          : { from: input.from, to: input.to };
-      room.active =
-        room.active.kind === 'standard'
-          ? {
-              kind: 'standard',
-              state: applyMove(room.active.state, moveInput, standardRuleset),
-            }
-          : {
-              kind: 'hidden-queen',
-              state: applyMove(room.active.state, moveInput, hiddenQueenRuleset),
-            };
-      room.drawOfferFrom = null;
-      if (baseOf(room.active).status.status !== 'ongoing') {
-        room.phase = 'finished';
+    const moveInput =
+      input.promotion !== undefined
+        ? { from: input.from, to: input.to, promotion: input.promotion }
+        : { from: input.from, to: input.to };
+
+    if (room.active.kind === 'standard') {
+      const res = tryApplyMove(room.active.state, moveInput, standardRuleset);
+      if (!res.ok) {
+        return errorEnvelope(connectionId, 'ILLEGAL_MOVE', res.message);
       }
-      room.updatedAt = now;
-      return {
-        ok: true,
-        roomCode: room.code,
-        envelopes: broadcastRoom(room, this.disconnectForfeitMs),
-      };
-    } catch (err) {
-      return errorEnvelope(
-        connectionId,
-        'ILLEGAL_MOVE',
-        err instanceof Error ? err.message : 'Illegal move.',
-      );
+      room.active = { kind: 'standard', state: res.state };
+    } else {
+      const res = tryApplyMove(room.active.state, moveInput, hiddenQueenRuleset);
+      if (!res.ok) {
+        if (res.reason === 'hidden-queen-check') {
+          // Publicly reveal the enemy secret pawn on the room state, keep the
+          // same player's turn, broadcast the reveal to BOTH seats, and tell
+          // the mover to choose another move.
+          room.active = { kind: 'hidden-queen', state: res.state };
+          room.updatedAt = now;
+          return {
+            ok: false,
+            roomCode: room.code,
+            envelopes: [
+              ...broadcastRoom(room, this.disconnectForfeitMs),
+              {
+                connectionId,
+                message: {
+                  type: 'error',
+                  code: 'HIDDEN_QUEEN_CHECK',
+                  message: res.message,
+                },
+              },
+            ],
+          };
+        }
+        return errorEnvelope(connectionId, 'ILLEGAL_MOVE', res.message);
+      }
+      room.active = { kind: 'hidden-queen', state: res.state };
     }
+
+    room.drawOfferFrom = null;
+    if (baseOf(room.active).status.status !== 'ongoing') {
+      room.phase = 'finished';
+    }
+    room.updatedAt = now;
+    return {
+      ok: true,
+      roomCode: room.code,
+      envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+    };
   }
 
   public resign(connectionId: string, now = Date.now()): RoomMutationResult {
