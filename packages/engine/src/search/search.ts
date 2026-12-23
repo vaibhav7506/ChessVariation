@@ -1,4 +1,4 @@
-import { applyMove, getLegalMoves } from '../engine.js';
+import { getLegalMoves, tryApplyMove } from '../engine.js';
 import { getEffectiveEnPassantSquare, isInCheck } from '../position.js';
 import { formatUci } from '../san.js';
 import type { FullState, Move, Ruleset } from '../types.js';
@@ -138,9 +138,12 @@ function quiescence<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>(
   );
 
   for (const move of tactical) {
-    const next = applyMove(state, move, ruleset);
+    const applied = tryApplyMove(state, move, ruleset);
+    if (!applied.ok) {
+      continue;
+    }
     const score = -quiescence(
-      next,
+      applied.state,
       ruleset,
       -beta,
       -localAlpha,
@@ -217,8 +220,19 @@ function negamax<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>(
   let bestUci: string | null = null;
 
   for (const move of legal) {
-    const next = applyMove(state, move, ruleset);
-    const score = -negamax(next, ruleset, depth - 1, -beta, -alpha, ply + 1, ctx);
+    const applied = tryApplyMove(state, move, ruleset);
+    if (!applied.ok) {
+      continue;
+    }
+    const score = -negamax(
+      applied.state,
+      ruleset,
+      depth - 1,
+      -beta,
+      -alpha,
+      ply + 1,
+      ctx,
+    );
     if (ctx.timedOut) {
       return bestScore === -INF ? evaluateBoard(state.board, state.turn) : bestScore;
     }
@@ -316,8 +330,19 @@ export function searchBestMove<
     const iterScores: ScoredMove[] = [];
 
     for (const move of ordered) {
-      const next = applyMove(state, move, ruleset);
-      const score = -negamax(next, ruleset, depth - 1, -beta, -alpha, 1, ctx);
+      const applied = tryApplyMove(state, move, ruleset);
+      if (!applied.ok) {
+        continue;
+      }
+      const score = -negamax(
+        applied.state,
+        ruleset,
+        depth - 1,
+        -beta,
+        -alpha,
+        1,
+        ctx,
+      );
       if (ctx.timedOut) {
         break;
       }

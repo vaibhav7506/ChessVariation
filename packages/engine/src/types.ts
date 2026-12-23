@@ -132,6 +132,28 @@ export interface PlayerView<TPublicVariant = unknown, TViewerSecret = unknown> {
   readonly viewerSecret: TViewerSecret | null;
 }
 
+export interface MoveValidationResult<TVariantState, TPublicVariant> {
+  readonly allowed: boolean;
+  /** Optional updated state when rejection mutates public state (e.g. reveals a hidden queen). */
+  readonly state?: FullState<TVariantState, TPublicVariant>;
+  readonly revealedPieceId?: PieceId;
+  readonly reason?: string;
+  readonly message?: string;
+}
+
+export type TryApplyMoveResult<TVariantState = unknown, TPublicVariant = unknown> =
+  | {
+      readonly ok: true;
+      readonly state: FullState<TVariantState, TPublicVariant>;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly message: string;
+      readonly state: FullState<TVariantState, TPublicVariant>;
+      readonly revealedPieceId?: PieceId;
+    };
+
 export interface Ruleset<
   TVariantState = undefined,
   TPublicVariant = undefined,
@@ -153,6 +175,15 @@ export interface Ruleset<
     state: FullState<TVariantState, TPublicVariant>,
     baseMoves: readonly Move[],
   ): readonly Move[];
+  /**
+   * Optional authoritative move check run before applying a move.
+   * Allows a variant to reject a publicly legal move and reveal hidden state
+   * (e.g., walking into check from a hidden queen).
+   */
+  validateMove?(
+    state: FullState<TVariantState, TPublicVariant>,
+    move: Move,
+  ): MoveValidationResult<TVariantState, TPublicVariant>;
   onMoveApplied?(
     prevState: FullState<TVariantState, TPublicVariant>,
     nextState: FullState<TVariantState, TPublicVariant>,

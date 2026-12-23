@@ -6,7 +6,8 @@ import {
   rankOf,
   SQUARE_COUNT,
 } from '../coords.js';
-import { isLegalMoveOnBoard } from '../position.js';
+import { applyMoveToBoard, isLegalMoveOnBoard } from '../position.js';
+import { squareToAlgebraic } from '../coords.js';
 import type {
   Color,
   FullState,
@@ -18,7 +19,12 @@ import type {
   Viewer,
 } from '../types.js';
 
-export type RevealReason = 'queen-move' | 'check' | 'promotion' | 'captured';
+export type RevealReason =
+  | 'queen-move'
+  | 'check'
+  | 'king-safety'
+  | 'promotion'
+  | 'captured';
 
 export interface RevealEvent {
   readonly ply: number;
@@ -85,15 +91,39 @@ function findKingSquareByColor(
   return -1;
 }
 
-function pawnAttacksSquare(
+/**
+ * Returns true if a piece at `from` attacks `target` along an unobstructed
+ * queen line (orthogonal or diagonal).
+ */
+function queenAttacksSquare(
+  board: readonly (Piece | null)[],
   from: Square,
-  color: Color,
   target: Square,
 ): boolean {
-  const dir = color === 'w' ? 1 : -1;
-  const f = fileOf(from);
-  const r = rankOf(from);
-  return rankOf(target) === r + dir && Math.abs(fileOf(target) - f) === 1;
+  if (from === -1 || target === -1 || from === target) {
+    return false;
+  }
+  const f0 = fileOf(from);
+  const r0 = rankOf(from);
+  const ft = fileOf(target);
+  const rt = rankOf(target);
+  const df = ft - f0;
+  const dr = rt - r0;
+  if (df !== 0 && dr !== 0 && Math.abs(df) !== Math.abs(dr)) {
+    return false;
+  }
+  const stepF = df === 0 ? 0 : df > 0 ? 1 : -1;
+  const stepR = dr === 0 ? 0 : dr > 0 ? 1 : -1;
+  let f = f0 + stepF;
+  let r = r0 + stepR;
+  while (f !== ft || r !== rt) {
+    if (board[makeSquare(f, r)] !== null) {
+      return false;
+    }
+    f += stepF;
+    r += stepR;
+  }
+  return true;
 }
 
 function assertValidSecretPawn(
@@ -170,7 +200,11 @@ function generateSecretQueenRevealMoves(
           }
         }
       } else {
-        if (occupant.color === enemy && !coveredTargets.has(to)) {
+        if (
+          occupant.color === enemy &&
+          occupant.role !== 'k' &&
+          !coveredTargets.has(to)
+        ) {
           const candidate: Move = {
             from,
             to,
@@ -287,10 +321,93 @@ export const hiddenQueenRuleset: Ruleset<
     );
 
     const extraMoves = generateSecretQueenRevealMoves(state, secretId, filteredBase);
-    if (extraMoves.length === 0) {
-      return filteredBase;
+    const combined =
+      extraMoves.length === 0 ? filteredBase : [...filteredBase, ...extraMoves];
+    return combined.filter((m) => m.capturedRole !== 'k');
+  },
+
+  validateMove(state, move) {
+    const mover = state.turn;
+    const enemy = oppositeColor(mover);
+    if (state.variantState.revealed[enemy]) {
+      return { allowed: true };
     }
-    return [...filteredBase, ...extraMoves];
+
+    const enemySecretId = state.variantState.secrets[enemy];
+    const testBoard = applyMoveToBoard(state.board, move);
+    const enemySecretSqOnTest = findPieceSquare(testBoard, enemySecretId);
+
+    // If the move captures the hidden secret pawn, it is legal (and reveals in onMoveApplied).
+    if (enemySecretSqOnTest === -1) {
+      return { allowed: true };
+    }
+
+    const moverKingSq = findKingSquareByColor(testBoard, mover);
+    let illegalByHiddenQueen =
+      moverKingSq !== -1 &&
+      queenAttacksSquare(testBoard, enemySecretSqOnTest, moverKingSq);
+
+    // Castling also cannot start in, cross, or land on a square attacked by the hidden queen.
+    if (
+      !illegalByHiddenQueen &&
+      (move.kind === 'castle-kingside' || move.kind === 'castle-queenside')
+    ) {
+      const enemySecretSqPre = findPieceSquare(state.board, enemySecretId);
+      const transitSq = (move.from + move.to) / 2;
+      if (
+        enemySecretSqPre !== -1 &&
+        (queenAttacksSquare(state.board, enemySecretSqPre, move.from) ||
+          queenAttacksSquare(state.board, enemySecretSqPre, transitSq))
+      ) {
+        illegalByHiddenQueen = true;
+      }
+    }
+
+    if (!illegalByHiddenQueen) {
+      return { allowed: true };
+    }
+
+    // Reject the move and publicly reveal the enemy's secret pawn on the current board.
+    const enemySecretSq = findPieceSquare(state.board, enemySecretId);
+    const revealedBoard = promotePieceOnBoard(
+      state.board,
+      enemySecretSq,
+      enemySecretId,
+    );
+    const revealed = { ...state.variantState.revealed, [enemy]: true };
+    const revealEvents = [
+      ...state.variantState.revealEvents,
+      {
+        ply: state.history.length,
+        color: enemy,
+        pieceId: enemySecretId,
+        square: enemySecretSq,
+        reason: 'king-safety' as const,
+      },
+    ];
+    const revealedState: FullState<
+      HiddenQueenVariantState,
+      HiddenQueenPublicVariantState
+    > = {
+      ...state,
+      board: revealedBoard,
+      variantState: {
+        ...state.variantState,
+        revealed,
+        revealEvents,
+      },
+      publicVariantState: { revealed, revealEvents },
+    };
+
+    return {
+      allowed: false,
+      state: revealedState,
+      revealedPieceId: enemySecretId,
+      reason: 'hidden-queen-check',
+      message: `Move rejected — your king would be in check from ${
+        enemy === 'w' ? 'White' : 'Black'
+      }'s Hidden Queen on ${squareToAlgebraic(enemySecretSq)}. Choose another move.`,
+    };
   },
 
   onMoveApplied(prevState, nextState, move) {
@@ -323,29 +440,37 @@ export const hiddenQueenRuleset: Ruleset<
       changed = true;
     }
 
-    // 2. Mover's hidden secret pawn triggers reveal (queen move, promotion, or pawn check).
-    if (!revealed[mover] && move.pieceId === moverSecretId) {
+    // 2. Mover's hidden secret pawn triggers reveal on queen move, promotion,
+    //    or ANY direct / discovered queen-line check to the enemy king.
+    if (!revealed[mover]) {
+      const secretSqAfter = findPieceSquare(updatedBoard, moverSecretId);
+      const enemyKingSq = findKingSquareByColor(updatedBoard, defender);
+      const givesQueenCheck =
+        secretSqAfter !== -1 &&
+        enemyKingSq !== -1 &&
+        queenAttacksSquare(updatedBoard, secretSqAfter, enemyKingSq);
+
       let reason: RevealReason | null = null;
-      if (isRevealMove(move)) {
+      let revealSquare = move.to;
+
+      if (move.pieceId === moverSecretId && isRevealMove(move)) {
         reason = 'queen-move';
         resetHalfMoveClock = true;
-      } else if (move.kind === 'promotion') {
+      } else if (move.pieceId === moverSecretId && move.kind === 'promotion') {
         reason = 'promotion';
-      } else {
-        const enemyKingSq = findKingSquareByColor(updatedBoard, defender);
-        if (enemyKingSq !== -1 && pawnAttacksSquare(move.to, mover, enemyKingSq)) {
-          reason = 'check';
-        }
+      } else if (givesQueenCheck) {
+        reason = 'check';
+        revealSquare = secretSqAfter;
       }
 
-      if (reason !== null) {
+      if (reason !== null && secretSqAfter !== -1) {
         revealed[mover] = true;
-        updatedBoard = promotePieceOnBoard(updatedBoard, move.to, moverSecretId);
+        updatedBoard = promotePieceOnBoard(updatedBoard, secretSqAfter, moverSecretId);
         revealEvents.push({
           ply,
           color: mover,
           pieceId: moverSecretId,
-          square: move.to,
+          square: revealSquare,
           reason,
         });
         revealedPieceId = moverSecretId;

@@ -19,11 +19,32 @@ import type {
   Move,
   MoveInput,
   MoveRecord,
+  PieceId,
   PlayerView,
   Ruleset,
+  TryApplyMoveResult,
   Viewer,
 } from './types.js';
 import { computePositionKey } from './zobrist.js';
+
+export class MoveRejectedError extends Error {
+  public readonly reason: string;
+  public readonly revealedPieceId: PieceId | undefined;
+  public readonly nextState: FullState;
+
+  public constructor(
+    reason: string,
+    message: string,
+    nextState: FullState,
+    revealedPieceId?: PieceId,
+  ) {
+    super(message);
+    this.name = 'MoveRejectedError';
+    this.reason = reason;
+    this.nextState = nextState;
+    this.revealedPieceId = revealedPieceId;
+  }
+}
 
 function isSameMoveInput(move: Move, input: Move | MoveInput): boolean {
   if (move.from !== input.from || move.to !== input.to) {
@@ -161,10 +182,68 @@ export function getLegalMoves<
     state.castling,
     state.enPassantSquare,
   );
-  if (ruleset.generateMoves) {
-    return ruleset.generateMoves(state, baseMoves);
+  const rawMoves = ruleset.generateMoves
+    ? ruleset.generateMoves(state, baseMoves)
+    : baseMoves;
+  // Enemy king squares are never legal capture targets (king is never captured).
+  return rawMoves.filter((m) => m.capturedRole !== 'k');
+}
+
+/**
+ * Authoritatively attempts to apply a move.
+ * If a ruleset's `validateMove` hook rejects the move (e.g. leaving own king
+ * in check from a hidden secret pawn), the move is NOT applied and the returned
+ * state reflects any public reveal triggered by the check.
+ */
+export function tryApplyMove<
+  TVariantState,
+  TPublicVariant,
+  TViewerSecret,
+  TSetupConfig,
+>(
+  state: FullState<TVariantState, TPublicVariant>,
+  moveInput: Move | MoveInput,
+  ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
+): TryApplyMoveResult<TVariantState, TPublicVariant> {
+  if (state.status.status !== 'ongoing') {
+    return {
+      ok: false,
+      reason: 'game-over',
+      message: `Cannot apply move: game is already ${state.status.status}`,
+      state,
+    };
   }
-  return baseMoves;
+
+  const legalMoves = getLegalMoves(state, ruleset);
+  const move = legalMoves.find((candidate) => isSameMoveInput(candidate, moveInput));
+  if (move === undefined || move.capturedRole === 'k') {
+    return {
+      ok: false,
+      reason: 'illegal-move',
+      message:
+        `Illegal move from ${moveInput.from} to ${moveInput.to}` +
+        (moveInput.promotion !== undefined ? `=${moveInput.promotion}` : ''),
+      state,
+    };
+  }
+
+  if (ruleset.validateMove) {
+    const validation = ruleset.validateMove(state, move);
+    if (!validation.allowed) {
+      return {
+        ok: false,
+        reason: validation.reason ?? 'rejected',
+        message: validation.message ?? 'Move rejected by ruleset.',
+        state: validation.state ?? state,
+        ...(validation.revealedPieceId !== undefined
+          ? { revealedPieceId: validation.revealedPieceId }
+          : {}),
+      };
+    }
+  }
+
+  const nextState = applyValidatedMove(state, move, legalMoves, ruleset);
+  return { ok: true, state: nextState };
 }
 
 export function applyMove<
@@ -177,18 +256,32 @@ export function applyMove<
   moveInput: Move | MoveInput,
   ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
 ): FullState<TVariantState, TPublicVariant> {
-  if (state.status.status !== 'ongoing') {
-    throw new Error(`Cannot apply move: game is already ${state.status.status}`);
+  const result = tryApplyMove(state, moveInput, ruleset);
+  if (!result.ok) {
+    if (result.revealedPieceId !== undefined) {
+      throw new MoveRejectedError(
+        result.reason,
+        result.message,
+        result.state,
+        result.revealedPieceId,
+      );
+    }
+    throw new Error(result.message);
   }
+  return result.state;
+}
 
-  const legalMoves = getLegalMoves(state, ruleset);
-  const move = legalMoves.find((candidate) => isSameMoveInput(candidate, moveInput));
-  if (move === undefined) {
-    throw new Error(
-      `Illegal move from ${moveInput.from} to ${moveInput.to}` +
-        (moveInput.promotion !== undefined ? `=${moveInput.promotion}` : ''),
-    );
-  }
+function applyValidatedMove<
+  TVariantState,
+  TPublicVariant,
+  TViewerSecret,
+  TSetupConfig,
+>(
+  state: FullState<TVariantState, TPublicVariant>,
+  move: Move,
+  legalMoves: readonly Move[],
+  ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
+): FullState<TVariantState, TPublicVariant> {
 
   const nextBoard = applyMoveToBoard(state.board, move);
   const nextTurn = oppositeColor(state.turn);

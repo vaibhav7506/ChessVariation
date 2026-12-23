@@ -20,10 +20,12 @@ export {
   createGame,
   drawByAgreement,
   getLegalMoves,
+  MoveRejectedError,
   perft,
   perftDivide,
   project,
   resign,
+  tryApplyMove,
 } from './engine.js';
 export { formatFen, parseFen } from './fen.js';
 export type { FenSerializableState, ParsedFen } from './fen.js';
@@ -95,6 +97,7 @@ export {
   type PromotionRole,
   type Ruleset,
   type Square,
+  type TryApplyMoveResult,
   type Viewer,
 } from './types.js';
 export { computePositionKey } from './zobrist.js';
