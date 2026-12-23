@@ -159,6 +159,12 @@ function AppContent() {
     return null;
   });
 
+  const isInGame = onlineState !== null || snapshot.screen === 'playing';
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [snapshot.screen, onlineState]);
+
   useEffect(() => {
     const applied = highContrast ? 'high-contrast' : theme;
     document.documentElement.setAttribute('data-theme', applied);
@@ -170,7 +176,7 @@ function AppContent() {
   }, [theme, highContrast]);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${isInGame ? ' app-shell--game' : ''}`}>
       <PieceSprite />
       <LiveAnnouncer />
       <header className="app-header">

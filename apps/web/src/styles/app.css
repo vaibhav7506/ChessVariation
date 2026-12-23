@@ -21,6 +21,7 @@ input,
 select {
   font: inherit;
   color: inherit;
+  touch-action: manipulation;
 }
 
 :focus-visible {
@@ -82,6 +83,7 @@ select {
 /* ---------- App Shell ---------- */
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -705,6 +707,7 @@ select {
   grid-template-rows: repeat(8, 1fr);
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .square {
@@ -1070,9 +1073,24 @@ select {
 }
 
 /* ---------- Move Sheet (Recessed Well + Alternating Rows) ---------- */
+.mobile-move-strip-bar,
+.move-sheet-backdrop,
+.move-sheet-close {
+  display: none;
+}
+
+.move-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hq-space-2);
+}
+
 .move-list-scroll {
   max-height: 264px;
   overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
   border: 1px solid var(--hq-border);
   border-radius: var(--hq-radius-sm);
   background: var(--hq-surface-well);
@@ -1140,6 +1158,10 @@ select {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.4rem;
+}
+
+.btn-resign {
+  grid-column: 1 / -1;
 }
 
 .controls-row {
@@ -1477,6 +1499,8 @@ select {
 .review-moves-scroll {
   max-height: 210px;
   overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
   border: 1px solid var(--hq-border);
   border-radius: var(--hq-radius-sm);
   background: var(--hq-surface-well);
@@ -1619,6 +1643,397 @@ select {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+
+/* ---------- Mobile Game Layout (<= 767px) ---------- */
+@media (max-width: 767px) {
+  .app-shell--game {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .app-shell--game .app-header {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    gap: 6px;
+    min-height: 52px;
+  }
+
+  .app-shell--game .brand {
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .app-shell--game .brand-mark,
+  .app-shell--game .brand-subtitle {
+    display: none;
+  }
+
+  .app-shell--game .brand-title {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .app-shell--game .header-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .app-shell--game .theme-select {
+    min-height: 44px;
+    max-width: 92px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+
+  .app-shell--game .header-actions .btn-sm {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 6px;
+    font-size: 10.5px;
+    line-height: 1.05;
+    text-align: center;
+  }
+
+  .app-shell--game .game-layout {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 4px;
+    overflow: hidden;
+    overflow-anchor: none;
+  }
+
+  .app-shell--game .board-column {
+    flex: 0 0 auto;
+    width: 100%;
+    gap: 4px;
+    overflow-anchor: none;
+  }
+
+  .app-shell--game .player-strip {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 3px 8px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .app-shell--game .player-meta {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .app-shell--game .player-name {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 13px;
+  }
+
+  .app-shell--game .turn-tag {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .app-shell--game .captured-row {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .app-shell--game .captured-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .app-shell--game .clock-box {
+    flex-shrink: 0;
+    min-width: 58px;
+    padding: 2px 6px;
+    font-size: 14px;
+  }
+
+  .app-shell--game .board-bezel {
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 3px;
+  }
+
+  .app-shell--game .board-wrapper {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    touch-action: none;
+  }
+
+  .app-shell--game .side-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-width: none;
+    width: 100%;
+    gap: 4px;
+    overflow-y: auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    padding-bottom: 4px;
+  }
+
+  .app-shell--game .console-header,
+  .app-shell--game .controls-card > .panel-title,
+  .app-shell--game .san-card > .panel-title,
+  .app-shell--game .san-help-text {
+    display: none;
+  }
+
+  /* Compact single-line horizontal move strip */
+  .mobile-move-strip-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+  }
+
+  .mobile-move-strip {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border: 1px solid var(--hq-border);
+    border-radius: var(--hq-radius-sm);
+    background: var(--hq-surface-well);
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    font-family: var(--hq-font-mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    scrollbar-width: thin;
+  }
+
+  .mobile-move-strip-empty {
+    color: var(--hq-text-subtle);
+    font-family: var(--hq-font-sans);
+    font-size: 12px;
+  }
+
+  .move-strip-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .move-strip-num {
+    color: var(--hq-text-subtle);
+    font-weight: 600;
+  }
+
+  .move-strip-ply {
+    padding: 2px 4px;
+    border-radius: 3px;
+  }
+
+  .move-strip-ply--latest {
+    background: var(--hq-surface);
+    border: 1px solid var(--hq-border-strong);
+    font-weight: 700;
+  }
+
+  .move-strip-reveal {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 4px;
+    border: 1px solid var(--hq-accent-border);
+    border-radius: 3px;
+    background: var(--hq-accent-soft);
+    color: var(--hq-accent);
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .move-strip-toggle {
+    flex: 0 0 auto;
+    min-height: 44px;
+    min-width: 62px;
+    padding: 0 10px;
+  }
+
+  /* Bottom sheet for the full two-column move list on mobile */
+  .move-list-panel {
+    display: none;
+  }
+
+  .move-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(20, 23, 26, 0.45);
+  }
+
+  .move-list-panel--sheet-open {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 36;
+    max-height: 62dvh;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-top: 2px solid var(--hq-accent);
+    box-shadow: var(--hq-shadow-board);
+    padding: var(--hq-space-3) var(--hq-space-4)
+      calc(var(--hq-space-4) + env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    overflow-anchor: none;
+  }
+
+  .move-list-panel--sheet-open .move-list-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .move-sheet-close {
+    display: inline-flex;
+    min-height: 44px;
+    min-width: 60px;
+  }
+
+  /* Compact single-row mobile controls with >= 44px tap targets */
+  .app-shell--game .controls-card {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    gap: 4px;
+  }
+
+  .app-shell--game .controls-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .app-shell--game .controls-grid .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 2px 3px;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 10px;
+    line-height: 1.05;
+    text-align: center;
+  }
+
+  .app-shell--game .btn-resign {
+    grid-column: auto;
+  }
+
+  .app-shell--game .remind-controls {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    border: 1px solid var(--hq-border);
+    border-radius: var(--hq-radius-sm);
+    background: var(--hq-surface);
+    gap: 8px;
+  }
+
+  .app-shell--game .remind-toggle {
+    min-height: 44px;
+  }
+
+  .app-shell--game .peek-btn {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .app-shell--game .san-card {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    gap: 4px;
+  }
+
+  .app-shell--game .san-form {
+    gap: 4px;
+  }
+
+  .app-shell--game .san-input {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .app-shell--game .san-form .btn {
+    min-height: 44px;
+    min-width: 60px;
+  }
+
+  .app-shell--game .btn,
+  .app-shell--game .segmented-btn,
+  .app-shell--game .ply-btn {
+    min-height: 44px;
+  }
+
+  .app-shell--game .ply-btn {
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .app-shell--game .promotion-btn {
+    min-height: 56px;
+    min-width: 56px;
+  }
+
+  /* Online room mobile priority: keep Offer draw / Resign visible without scrolling */
+  .side-panel--online .online-actions-card {
+    order: -1;
+    flex: 0 0 auto;
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .side-panel--online .online-actions-card .panel-title {
+    display: none;
+  }
+
+  .side-panel--online .online-actions-card .controls-row {
+    flex-wrap: nowrap;
+  }
+
+  .side-panel--online .online-actions-card .controls-row .btn {
+    flex: 1 1 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

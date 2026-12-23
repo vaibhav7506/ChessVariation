@@ -1,5 +1,5 @@
 import type { RevealEvent } from '@hidden-queen/engine';
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useGame } from '../game/GameContext.js';
 import { describeRevealReason } from '../game/gameReducer.js';
 
@@ -7,11 +7,36 @@ export function MoveList() {
   const { snapshot } = useGame();
   const { history } = snapshot.view;
   const { revealEvents } = snapshot;
-  const endRef = useRef<HTMLDivElement>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [history.length]);
+    const listEl = scrollContainerRef.current;
+    if (listEl !== null) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+    const stripEl = stripRef.current;
+    if (stripEl !== null) {
+      stripEl.scrollLeft = stripEl.scrollWidth;
+    }
+  }, [history.length, revealEvents.length, sheetOpen]);
+
+  useEffect(() => {
+    if (!sheetOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [sheetOpen]);
 
   const revealsByPly = new Map<number, RevealEvent[]>();
   for (const ev of revealEvents) {
@@ -47,52 +72,132 @@ export function MoveList() {
   const lastIdx = history.length - 1;
 
   return (
-    <section className="panel-card" aria-labelledby="move-list-heading">
-      <h2 id="move-list-heading" className="panel-title">
-        Moves
-      </h2>
-      <div className="move-list-scroll">
-        {rows.length === 0 ? (
-          <p className="move-list-empty">No moves yet. White to play.</p>
-        ) : (
-          <table className="move-table">
-            <caption className="sr-only">Game move history</caption>
-            <tbody>
-              {rows.map((row) => (
-                <Fragment key={row.num}>
-                  <tr className="move-row-zebra">
-                    <td className="move-num">{row.num}.</td>
-                    <td
-                      className={row.wIdx === lastIdx ? 'move-cell--latest' : undefined}
-                    >
-                      {row.white ?? ''}
-                    </td>
-                    <td
-                      className={row.bIdx === lastIdx ? 'move-cell--latest' : undefined}
-                    >
-                      {row.black ?? ''}
-                    </td>
-                  </tr>
-                  {row.reveals.map((ev) => (
-                    <tr
-                      key={`${ev.ply}-${ev.color}-${ev.pieceId}`}
-                      className="reveal-row"
-                    >
-                      <td colSpan={3}>
-                        <span className="reveal-entry">
-                          Queen revealed · {ev.color === 'w' ? 'White' : 'Black'} (
-                          {describeRevealReason(ev.reason)})
-                        </span>
+    <>
+      {/* Mobile-only compact single-line horizontal move strip */}
+      <div className="mobile-move-strip-bar" aria-label="Recent moves">
+        <div
+          ref={stripRef}
+          className="mobile-move-strip"
+          role="region"
+          aria-label="Move strip"
+        >
+          {rows.length === 0 ? (
+            <span className="mobile-move-strip-empty">No moves yet</span>
+          ) : (
+            rows.map((row) => (
+              <span key={row.num} className="move-strip-pair">
+                <span className="move-strip-num">{row.num}.</span>
+                {row.white !== undefined && (
+                  <span
+                    className={`move-strip-ply${row.wIdx === lastIdx ? ' move-strip-ply--latest' : ''}`}
+                  >
+                    {row.white}
+                  </span>
+                )}
+                {row.black !== undefined && (
+                  <span
+                    className={`move-strip-ply${row.bIdx === lastIdx ? ' move-strip-ply--latest' : ''}`}
+                  >
+                    {row.black}
+                  </span>
+                )}
+                {row.reveals.length > 0 && (
+                  <span
+                    className="move-strip-reveal"
+                    title="Queen revealed"
+                    aria-label="Queen revealed"
+                  >
+                    Q!
+                  </span>
+                )}
+              </span>
+            ))
+          )}
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm move-strip-toggle"
+          aria-expanded={sheetOpen}
+          aria-controls="move-sheet-panel"
+          onClick={() => {
+            setSheetOpen((prev) => !prev);
+          }}
+        >
+          Moves
+        </button>
+      </div>
+
+      {sheetOpen && (
+        <div
+          className="move-sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => {
+            setSheetOpen(false);
+          }}
+        />
+      )}
+
+      <section
+        id="move-sheet-panel"
+        className={`panel-card move-list-panel${sheetOpen ? ' move-list-panel--sheet-open' : ''}`}
+        aria-labelledby="move-list-heading"
+      >
+        <div className="move-list-header">
+          <h2 id="move-list-heading" className="panel-title">
+            Moves
+          </h2>
+          <button
+            type="button"
+            className="btn btn-sm move-sheet-close"
+            onClick={() => {
+              setSheetOpen(false);
+            }}
+          >
+            Done
+          </button>
+        </div>
+        <div ref={scrollContainerRef} className="move-list-scroll">
+          {rows.length === 0 ? (
+            <p className="move-list-empty">No moves yet. White to play.</p>
+          ) : (
+            <table className="move-table">
+              <caption className="sr-only">Game move history</caption>
+              <tbody>
+                {rows.map((row) => (
+                  <Fragment key={row.num}>
+                    <tr className="move-row-zebra">
+                      <td className="move-num">{row.num}.</td>
+                      <td
+                        className={row.wIdx === lastIdx ? 'move-cell--latest' : undefined}
+                      >
+                        {row.white ?? ''}
+                      </td>
+                      <td
+                        className={row.bIdx === lastIdx ? 'move-cell--latest' : undefined}
+                      >
+                        {row.black ?? ''}
                       </td>
                     </tr>
-                  ))}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div ref={endRef} />
-      </div>
-    </section>
+                    {row.reveals.map((ev) => (
+                      <tr
+                        key={`${ev.ply}-${ev.color}-${ev.pieceId}`}
+                        className="reveal-row"
+                      >
+                        <td colSpan={3}>
+                          <span className="reveal-entry">
+                            Queen revealed · {ev.color === 'w' ? 'White' : 'Black'} (
+                            {describeRevealReason(ev.reason)})
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </>
   );
 }

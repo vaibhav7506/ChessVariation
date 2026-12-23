@@ -26,7 +26,7 @@ export function GameControls() {
     !view.viewerSecret.revealed;
 
   return (
-    <section className="panel-card" aria-labelledby="controls-heading">
+    <section className="panel-card controls-card" aria-labelledby="controls-heading">
       <h2 id="controls-heading" className="panel-title">
         Controls
       </h2>
@@ -97,9 +97,8 @@ export function GameControls() {
         {isActive && !isFinished && (
           <button
             type="button"
-            className="btn btn-sm btn-danger"
+            className="btn btn-sm btn-danger btn-resign"
             disabled={confirmingResign}
-            style={{ gridColumn: '1 / -1' }}
             onClick={() => {
               dispatch({ type: 'request-resign' });
             }}

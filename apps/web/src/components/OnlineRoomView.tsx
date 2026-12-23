@@ -469,8 +469,8 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
         </div>
       </div>
 
-      <aside className="side-panel">
-        <section className="panel-card">
+      <aside className="side-panel side-panel--online" aria-label="Online room panel">
+        <section className="panel-card online-room-card">
           <div className="console-pill-row">
             <h2 className="panel-title">Online Room</h2>
             <span className={`badge${room.rulesetId === 'hidden-queen' ? ' badge--accent' : ''}`}>
@@ -568,7 +568,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
         )}
 
         {room.phase === 'playing' && (
-          <section className="panel-card">
+          <section className="panel-card online-actions-card">
             <h2 className="panel-title">Actions</h2>
             <div className="controls-row">
               <button

@@ -9,3 +9,5 @@ afterEach(() => {
 if (typeof Element.prototype.scrollIntoView !== 'function') {
   Element.prototype.scrollIntoView = () => {};
 }
+
+window.scrollTo = () => {};

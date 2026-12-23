@@ -17,7 +17,7 @@ export function KeyboardMoveInput() {
   };
 
   return (
-    <section className="panel-card" aria-labelledby="san-input-heading">
+    <section className="panel-card san-card" aria-labelledby="san-input-heading">
       <h2 id="san-input-heading" className="panel-title">
         Type move
       </h2>
@@ -47,7 +47,7 @@ export function KeyboardMoveInput() {
           {snapshot.sanError}
         </p>
       )}
-      <p className="help-text">
+      <p className="help-text san-help-text">
         Board keys: arrows move focus, Enter/Space selects or moves, Esc cancels.
       </p>
     </section>
