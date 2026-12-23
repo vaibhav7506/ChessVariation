@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hidden Queen Bot vs Stockfish 19 — v2-vs-sf-full-d6</title>
+  <style>
+    :root {
+      --bg: #f2f0eb;
+      --surface: #faf9f6;
+      --well: #e8e5dd;
+      --border: #d8d4ca;
+      --border-strong: #aaa396;
+      --ink: #181a1d;
+      --muted: #5c6168;
+      --accent: #b4691e;
+      --accent-soft: #f5ebdf;
+      --win-bg: #e6f0ea;
+      --win-ink: #1f5c4b;
+      --loss-bg: #f9eded;
+      --loss-ink: #9f2d2d;
+      --draw-bg: #eae7df;
+      --draw-ink: #4b5058;
+      --sq-light: #eae5d9;
+      --sq-dark: #6e7f72;
+      --last-light: #e5dbbb;
+      --last-dark: #87946f;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      margin: 0;
+      font-family: ui-serif, Georgia, serif;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .nav-links a {
+      padding: 2px 8px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--well);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .nav-links a:hover { border-color: var(--accent); color: var(--accent); }
+    .stats-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+    .stat-pill {
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .stat-pill strong { color: var(--ink); }
+    main {
+      display: grid;
+      grid-template-columns: 300px minmax(320px, 520px) minmax(260px, 320px);
+      gap: 16px;
+      max-width: 1240px;
+      margin: 16px auto;
+      padding: 0 16px 24px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      main {
+        grid-template-columns: 1fr;
+        max-width: 560px;
+      }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 12px;
+      box-shadow: 0 2px 6px rgba(24,26,29,0.05);
+    }
+    .filters { display: flex; gap: 5px; margin-bottom: 6px; flex-wrap: wrap; }
+    .search-input {
+      width: 100%;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 12px;
+    }
+    .count-line {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .btn {
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--well); }
+    .btn[aria-pressed='true'] {
+      background: var(--ink);
+      color: var(--surface);
+      border-color: var(--ink);
+    }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .game-list {
+      max-height: 510px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .game-item {
+      display: grid;
+      grid-template-columns: 38px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      cursor: pointer;
+      text-align: left;
+      font-size: 12px;
+    }
+    .game-item:hover { background: var(--well); }
+    .game-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .outcome {
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .outcome-win { background: var(--win-bg); color: var(--win-ink); }
+    .outcome-loss { background: var(--loss-bg); color: var(--loss-ink); }
+    .outcome-draw { background: var(--draw-bg); color: var(--draw-ink); }
+
+    /* Player bar */
+    .player-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      margin: 6px 0;
+      min-height: 36px;
+    }
+    .player-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .player-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .caps {
+      display: inline-flex;
+      align-items: center;
+      gap: 0;
+      flex-shrink: 0;
+    }
+    .caps svg {
+      width: 17px;
+      height: 17px;
+      position: static;
+    }
+    .mat-badge {
+      margin-left: 4px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--well);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    /* Fixed 8x8 square board — empty ranks/files NEVER shrink */
+    .board-bezel {
+      width: 100%;
+      padding: 6px;
+      border: 1px solid #c6c0b3;
+      border-radius: 6px;
+      background: #e2ded5;
+      box-shadow: 0 10px 24px rgba(24,26,29,0.12);
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border: 1px solid #c6c0b3;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq.dark { background: var(--sq-dark); }
+    .sq.last { background: var(--last-light); }
+    .sq.dark.last { background: var(--last-dark); }
+    .sq.check { box-shadow: inset 0 0 0 3px #b33a3a, inset 0 0 14px rgba(179,58,58,0.28); }
+    .coord-r, .coord-f {
+      position: absolute;
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      color: #48544b;
+      z-index: 1;
+    }
+    .sq.dark .coord-r, .sq.dark .coord-f { color: #f1efe9; }
+    .coord-r { top: 3px; left: 4px; }
+    .coord-f { bottom: 3px; right: 4px; }
+    .hq-piece {
+      position: absolute;
+      inset: 8%;
+      width: 84%;
+      height: 84%;
+      display: block;
+      pointer-events: none;
+      user-select: none;
+      filter: drop-shadow(0 1px 1.2px rgba(16,18,21,0.28));
+      z-index: 2;
+    }
+    .hq-piece--w { color: #f7f5ef; --hq-piece-outline: #1e2125; --hq-piece-detail: #1e2125; }
+    .hq-piece--b { color: #23272c; --hq-piece-outline: #101215; --hq-piece-detail: #ddd9ce; }
+
+    .nav-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .nav-row .btn { flex: 1; min-width: 52px; }
+    .ply-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .ply-bar input[type='range'] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .moves-scroll {
+      max-height: 410px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      overflow-anchor: none;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px;
+      margin-top: 8px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 3px 6px; }
+    td.num { color: var(--muted); width: 34px; font-weight: 600; }
+    td.ply { cursor: pointer; border-radius: 3px; width: 42%; }
+    td.ply:hover { background: var(--surface); }
+    td.ply.cur { background: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
+    .meta-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+    .pgn-box {
+      width: 100%;
+      height: 76px;
+      margin-top: 8px;
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 11px;
+      resize: vertical;
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="hq-pawn" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M14 42 L14 38 L16.5 36.5 L19.4 27.6 L17.4 27.6 L17.4 25.1 L30.6 25.1 L30.6 27.6 L28.6 27.6 L31.5 36.5 L34 38 L34 42 Z" />
+        <circle cx="24" cy="19.25" r="5.3" />
+      </g>
+      <line x1="16.2" y1="38.2" x2="31.8" y2="38.2" fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-width="1.35" stroke-linecap="round" opacity="0.88" />
+    </symbol>
+    <symbol id="hq-rook" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L16 20 L12 18 L12 10 L17.5 10 L17.5 14.5 L21.25 14.5 L21.25 10 L26.75 10 L26.75 14.5 L30.5 14.5 L30.5 10 L36 10 L36 18 L32 20 L33.5 36.5 L36 38 L36 42 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="16.8" y1="20" x2="31.2" y2="20" stroke-width="1.4" />
+        <line x1="24" y1="24.5" x2="24" y2="30.8" stroke-width="1.8" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-knight" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L15.5 31.25 L21.5 23.5 L15 26.25 L11.5 23.75 L11.5 20.5 L19 13.75 L21.25 9 L24.25 12.25 L29.5 14 L34 20.5 L34.75 30 L33.25 36.5 L36 38 L36 42 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M24.8 14.3 L28.1 19.6 L29.4 33" stroke-width="1.45" />
+        <line x1="21.5" y1="23.5" x2="23.8" y2="20.4" stroke-width="1.4" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+      <circle cx="19" cy="18.25" r="1.35" fill="var(--hq-piece-detail, Canvas)" />
+    </symbol>
+    <symbol id="hq-bishop" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L19 27.5 L17 27.5 L17 25 L31 25 L31 27.5 L29 27.5 L33.5 36.5 L36 38 L36 42 Z" />
+        <path d="M18.25 25 C15.25 20.5 16.5 14.7 24 10.2 C31.5 14.7 32.75 20.5 29.75 25 Z" />
+        <circle cx="24" cy="8.4" r="2.0" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.92">
+        <line x1="28.3" y1="15" x2="23.4" y2="19.9" stroke-width="2" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-queen" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M11 42 L11 38 L14 36.5 L17.5 27.25 L15.5 27.25 L15.5 24.75 L32.5 24.75 L32.5 27.25 L30.5 27.25 L34 36.5 L37 38 L37 42 Z" />
+        <path d="M16 24.75 L10.6 15.25 L17.25 20.5 L17.9 11.75 L21.75 19.75 L24 9.75 L26.25 19.75 L30.1 11.75 L30.75 20.5 L37.4 15.25 L32 24.75 Z" />
+        <circle cx="10.1" cy="14" r="1.95" />
+        <circle cx="17.7" cy="10.2" r="1.95" />
+        <circle cx="24" cy="7.9" r="2.2" />
+        <circle cx="30.3" cy="10.2" r="1.95" />
+        <circle cx="37.9" cy="14" r="1.95" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="16.9" y1="24.9" x2="31.1" y2="24.9" stroke-width="1.35" />
+        <line x1="13.8" y1="38.2" x2="34.2" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-king" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M22.3 4 L25.7 4 L25.7 7.1 L28.9 7.1 L28.9 10.2 L25.7 10.2 L25.7 15.2 L22.3 15.2 L22.3 10.2 L19.1 10.2 L19.1 7.1 L22.3 7.1 Z" />
+        <path d="M10.5 42 L10.5 38 L13.5 36.5 L16.75 27.25 L14.75 27.25 L14.75 24.75 L33.25 24.75 L33.25 27.25 L31.25 27.25 L34.5 36.5 L37.5 38 L37.5 42 Z" />
+        <path d="M15.75 24.75 C12.5 21.5 11.75 16 16.5 14.25 C19.5 13.1 22.25 14.25 24 16 C25.75 14.25 28.5 13.1 31.5 14.25 C36.25 16 35.5 21.5 32.25 24.75 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="24" y1="16.6" x2="24" y2="23.2" stroke-width="1.5" />
+        <line x1="16.4" y1="24.9" x2="31.6" y2="24.9" stroke-width="1.35" />
+        <line x1="13.2" y1="38.2" x2="34.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+  </svg>
+
+  <header>
+    <div>
+      <h1>Hidden Queen Bot vs Stockfish 19</h1>
+      <div id="subtitle" class="meta-note"></div>
+      <nav class="nav-links" aria-label="Other benchmark sets">
+        <a href="index.html">All Benchmarks</a>
+        <a href="v2-hard-vs-sf2150-viewer.html">v2 Hard (100)</a>
+        <a href="v2-check-sf2400-viewer.html">v2 SF 2400 (20)</a>
+        <a href="v2-vs-sf-full-d6-viewer.html">v2 Full NNUE d6 (6)</a>
+        <a href="hard-vs-sf1450-viewer.html">v1 Hard (100)</a>
+        <a href="medium-vs-sf1320-viewer.html">v1 Medium (100)</a>
+        <a href="easy-vs-sf1320-viewer.html">v1 Easy (100)</a>
+      </nav>
+    </div>
+    <div id="statsBar" class="stats-bar mono"></div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="filters" id="filterBar">
+        <button class="btn" data-filter="all" aria-pressed="true">All</button>
+        <button class="btn" data-filter="win" aria-pressed="false">Wins</button>
+        <button class="btn" data-filter="draw" aria-pressed="false">Draws</button>
+        <button class="btn" data-filter="loss" aria-pressed="false">Losses</button>
+      </div>
+      <input id="searchBox" class="search-input" type="search" placeholder="Filter by opening or #game…" />
+      <div id="countLine" class="count-line mono"></div>
+      <div id="gameList" class="game-list"></div>
+    </section>
+
+    <section>
+      <div class="player-bar">
+        <div class="player-left">
+          <span id="topPlayer" class="player-name">—</span>
+          <span id="topCaps" class="caps"></span>
+        </div>
+        <span id="topRole" class="mono"></span>
+      </div>
+      <div class="board-bezel"><div id="board" class="board"></div></div>
+      <div class="player-bar">
+        <div class="player-left">
+          <span id="bottomPlayer" class="player-name">—</span>
+          <span id="bottomCaps" class="caps"></span>
+        </div>
+        <span id="bottomRole" class="mono"></span>
+      </div>
+      <div class="ply-bar">
+        <input id="plySlider" type="range" min="0" max="0" value="0" aria-label="Move scrubber" />
+        <span id="plyReadout" class="mono meta-note" style="margin:0;min-width:56px;text-align:right">0/0</span>
+      </div>
+      <div class="nav-row">
+        <button class="btn" id="btnStart" title="Start (Up)">|&lt;</button>
+        <button class="btn" id="btnPrev" title="Prev (Left)">&lt; Prev</button>
+        <button class="btn" id="btnPlay" title="Autoplay (Space)">Autoplay</button>
+        <button class="btn" id="btnNext" title="Next (Right)">Next &gt;</button>
+        <button class="btn" id="btnEnd" title="End (Down)">&gt;|</button>
+        <button class="btn" id="btnFlip" title="Flip (F)">Flip</button>
+      </div>
+      <p class="meta-note">Keys: Left/Right step · Up/Down start/end · Space autoplay · F flip</p>
+    </section>
+
+    <section class="card">
+      <strong id="gameTitle">—</strong>
+      <div id="gameMeta" class="meta-note mono"></div>
+      <div id="movesScroll" class="moves-scroll"><table id="moveTable" class="mono"></table></div>
+      <textarea id="pgnBox" class="pgn-box mono" readonly></textarea>
+      <button class="btn" id="btnCopyPgn" style="margin-top:6px;width:100%">Copy PGN</button>
+    </section>
+  </main>
+
+  <script>
+    const DATA = {"summary":{"label":"v2-vs-sf-full-d6","botDepth":12,"botTimeLimitMs":1500,"sfElo":null,"sfSkill":20,"sfDepth":6,"sfMovetimeMs":100,"totalGames":6,"wins":0,"draws":5,"losses":1,"score":2.5,"winRatePct":41.7,"eloDiff":-58,"eloDiffLow":-658,"eloDiffHigh":253,"estimatedElo":null,"estimatedEloLow":null,"estimatedEloHigh":null,"capped":false,"avgBotDepth":9.65,"avgBotMs":1231,"elapsedSec":111.6,"completedAt":"2026-12-23T07:33:55.935Z"},"games":[{"game":1,"opening":"Italian Game","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","black":"Stockfish 19 (Skill 20)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":183,"avgBotDepth":9.58,"avgBotMs":1193,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","d2d4","c5d4","f3d4","c6d4","c2c3","d4e6","e1g1","d8e7","d1d5","d7d6","c4b5","e8f8","d5d1","h7h5","c1e3","g8f6","b1d2","f6g4","d1e2","e6f4","e3f4","e5f4","a1d1","g4e5","d2c4","g7g5","c4e5","d6e5","a2a3","h8h6","b5c4","c8g4","f2f3","g4d7","c4d5","d7c8","a3a4","a7a5","e2f2","a8a6","f1e1","g5g4","d1d3","f8g7","d3d2","a6g6","b2b3","g4f3","f2f3","e7f6","d2f2","f6e7","f3d3","h5h4","d5c4","g6g5","e1f1","b7b6","g1h1","e7d7","d3c2","c8b7","c4b5","d7e7","f1d1","b7c8","h2h3","h6g6","b5c4","g5g3","c2b2","g7f8","b3b4","g6c6","b2a2","g3c3","c4b5","c6d6","d1d6","e7d6","b4a5","b6a5","f2d2","c8e6","d2d6","e6a2","d6a6","c7c5","a6a5","a2b1","b5c6","c3c1","h1h2","b1d3","a5a8","f8e7","a4a5","c1a1","a8a7","e7d6","c6b7","c5c4","a7a8","d6c7","a5a6","f7f6","a8c8","c7b6","c8c6","b6b5","c6c8","b5b4","c8b8","b4c3","b8a8","c3b4","a6a7","b4c3","b7c6","c3d2","c6b5","d2e3","b5c4","d3c4","a8c8","a1a7","c8c4","a7a2","c4b4","e3d3","h2g1","d3e3","b4c4","a2a1","g1h2","a1e1","c4c6","e3e4","c6f6","e4e3","f6e6","e3d2","e6d6","d2e3","d6d8","e5e4","d8e8","e1c1","e8d8","c1c2","h2g1","c2c6","d8e8","c6c1","g1h2","c1c7","h2g1","c7c1","g1h2","e3d3","e8d8","d3e2","d8f8","c1f1","f8d8","e4e3","d8d4","e2e1","d4d3","e1e2","d3d4","e2e1","d4d3","f1f2","h2g1","f2f1","g1h2"],"sanMoves":["e4","e5","Nf3","Nc6","Bc4","Bc5","d4","Bxd4","Nxd4","Nxd4","c3","Ne6","O-O","Qe7","Qd5","d6","Bb5+","Kf8","Qd1","h5","Be3","Nf6","Nd2","Ng4","Qe2","Nf4","Bxf4","exf4","Rad1","Ne5","Nc4","g5","Nxe5","dxe5","a3","Rh6","Bc4","Bg4","f3","Bd7","Bd5","Bc8","a4","a5","Qf2","Raa6","Rfe1","g4","Rd3","Kg7","Rd2","Rag6","b3","gxf3","Qxf3","Qf6","Rf2","Qe7","Qd3","h4","Bc4","Rg5","Ref1","b6","Kh1","Qd7","Qc2","Bb7","Bb5","Qe7","Rd1","Bc8","h3","Rhg6","Bc4","Rg3","Qb2","Kf8","b4","Rc6","Qa2","Rxc3","Bb5","Rd6","Rxd6","Qxd6","bxa5","bxa5","Rd2","Be6","Rxd6","Bxa2","Ra6","c5","Rxa5","Bb1","Bc6","Rc1+","Kh2","Bd3","Ra8+","Ke7","a5","Ra1","Ra7+","Kd6","Bb7","c4","Ra8","Kc7","a6","f6","Rc8+","Kb6","Rc6+","Kb5","Rc8","Kb4","Rb8","Kc3","Ra8","Kb4","a7","Kc3","Bc6","Kd2","Bb5","Ke3","Bxc4","Bxc4","Rc8","Rxa7","Rxc4","Ra2","Rb4","Kd3","Kg1","Ke3","Rc4","Ra1+","Kh2","Re1","Rc6","Kxe4","Rxf6","Ke3","Re6","Kd2","Rd6+","Ke3","Rd8","e4","Re8","Rc1","Rd8","Rc2","Kg1","Rc6","Re8","Rc1+","Kh2","Rc7","Kg1","Rc1+","Kh2","Kd3","Rd8+","Ke2","Rf8","Rf1","Rd8","e3","Rd4","Ke1","Rd3","Ke2","Rd4","Ke1","Rd3","Rf2","Kg1","Rf1+","Kh2"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"1\"]\n[White \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Black \"Stockfish 19 (Skill 20)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Italian Game\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d4 Bxd4 5. Nxd4 Nxd4 6. c3 Ne6 7. O-O Qe7 8. Qd5 d6 9. Bb5+ Kf8 10. Qd1 h5 11. Be3 Nf6 12. Nd2 Ng4 13. Qe2 Nf4 14. Bxf4 exf4 15. Rad1 Ne5 16. Nc4 g5 17. Nxe5 dxe5 18. a3 Rh6 19. Bc4 Bg4 20. f3 Bd7 21. Bd5 Bc8 22. a4 a5 23. Qf2 Raa6 24. Rfe1 g4 25. Rd3 Kg7 26. Rd2 Rag6 27. b3 gxf3 28. Qxf3 Qf6 29. Rf2 Qe7 30. Qd3 h4 31. Bc4 Rg5 32. Ref1 b6 33. Kh1 Qd7 34. Qc2 Bb7 35. Bb5 Qe7 36. Rd1 Bc8 37. h3 Rhg6 38. Bc4 Rg3 39. Qb2 Kf8 40. b4 Rc6 41. Qa2 Rxc3 42. Bb5 Rd6 43. Rxd6 Qxd6 44. bxa5 bxa5 45. Rd2 Be6 46. Rxd6 Bxa2 47. Ra6 c5 48. Rxa5 Bb1 49. Bc6 Rc1+ 50. Kh2 Bd3 51. Ra8+ Ke7 52. a5 Ra1 53. Ra7+ Kd6 54. Bb7 c4 55. Ra8 Kc7 56. a6 f6 57. Rc8+ Kb6 58. Rc6+ Kb5 59. Rc8 Kb4 60. Rb8 Kc3 61. Ra8 Kb4 62. a7 Kc3 63. Bc6 Kd2 64. Bb5 Ke3 65. Bxc4 Bxc4 66. Rc8 Rxa7 67. Rxc4 Ra2 68. Rb4 Kd3 69. Kg1 Ke3 70. Rc4 Ra1+ 71. Kh2 Re1 72. Rc6 Kxe4 73. Rxf6 Ke3 74. Re6 Kd2 75. Rd6+ Ke3 76. Rd8 e4 77. Re8 Rc1 78. Rd8 Rc2 79. Kg1 Rc6 80. Re8 Rc1+ 81. Kh2 Rc7 82. Kg1 Rc1+ 83. Kh2 Kd3 84. Rd8+ Ke2 85. Rf8 Rf1 86. Rd8 e3 87. Rd4 Ke1 88. Rd3 Ke2 89. Rd4 Ke1 90. Rd3 Rf2 91. Kg1 Rf1+ 92. Kh2 1/2-1/2\n"},{"game":2,"opening":"Italian Game","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Skill 20)","black":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","outcome":"draw","result":"1/2-1/2","termination":"insufficient-material","plies":136,"avgBotDepth":10,"avgBotMs":1182,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4","c3d4","c5b4","b1c3","b4c3","b2c3","f6e4","d4d5","c6a5","c4d3","e4c3","d1d2","d8e7","e1f1","e7b4","c1b2","c3d5","d2g5","d7d6","b2g7","h8g8","d3h7","g8g7","g5g7","a5c6","g7g8","e8e7","a1e1","c6e5","g8g5","e7e8","g5g8","e8e7","g8g5","e7e8","f3e5","d6e5","g5e5","c8e6","e5d5","b4e1","f1e1","e6d5","h7b1","c7c5","f2f3","c5c4","h2h4","c4c3","h4h5","a8c8","h5h6","c3c2","b1c2","c8c2","h1h5","c2c1","e1d2","c1c8","h6h7","e8e7","h7h8q","c8h8","h5h8","d5a2","h8h5","b7b6","f3f4","e7d6","d2c3","a2d5","g2g4","d6c5","h5h8","b6b5","h8c8","d5c6","c8c7","b5b4","c3d3","a7a5","c7f7","a5a4","f4f5","a4a3","f7e7","b4b3","d3c3","b3b2","e7e1","c6d5","g4g5","d5a2","c3c2","c5b4","g5g6","a2b3","c2b1","b3c4","e1e3","c4b5","e3f3","b5c6","f3e3","c6d7","b1a2","d7f5","e3b3","b4c5","g6g7","f5e6","a2a3","e6b3","a3b2","c5b4","b2c1","b4c3","c1b1","b3d5","b1c1","c3d4","c1d2","d4e5","d2c3","e5f6","g7g8q","d5g8"],"sanMoves":["e4","e5","Nf3","Nc6","Bc4","Bc5","c3","Nf6","d4","exd4","cxd4","Bb4+","Nc3","Bxc3+","bxc3","Nxe4","d5","Na5","Bd3","Nxc3","Qd2","Qe7+","Kf1","Qb4","Bb2","Nxd5","Qg5","d6","Bxg7","Rg8","Bxh7","Rxg7","Qxg7","Nc6","Qg8+","Ke7","Re1+","Ne5","Qg5+","Ke8","Qg8+","Ke7","Qg5+","Ke8","Nxe5","dxe5","Qxe5+","Be6","Qxd5","Qxe1+","Kxe1","Bxd5","Bb1","c5","f3","c4","h4","c3","h5","Rc8","h6","c2","Bxc2","Rxc2","Rh5","Rc1+","Kd2","Rc8","h7","Ke7","h8=Q","Rxh8","Rxh8","Bxa2","Rh5","b6","f4","Kd6","Kc3","Bd5","g4","Kc5","Rh8","b5","Rc8+","Bc6","Rc7","b4+","Kd3","a5","Rxf7","a4","f5","a3","Re7","b3","Kc3","b2","Re1","Bd5","g5","Ba2","Kc2","Kb4","g6","Bb3+","Kb1","Bc4","Re3","Bb5","Rf3","Bc6","Re3","Bd7","Ka2","Bxf5","Rb3+","Kc5","g7","Be6","Kxa3","Bxb3","Kxb2","Kb4","Kc1","Kc3","Kb1","Bd5","Kc1","Kd4","Kd2","Ke5","Kc3","Kf6","g8=Q","Bxg8"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"2\"]\n[White \"Stockfish 19 (Skill 20)\"]\n[Black \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Italian Game\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Bxc3+ 8. bxc3 Nxe4 9. d5 Na5 10. Bd3 Nxc3 11. Qd2 Qe7+ 12. Kf1 Qb4 13. Bb2 Nxd5 14. Qg5 d6 15. Bxg7 Rg8 16. Bxh7 Rxg7 17. Qxg7 Nc6 18. Qg8+ Ke7 19. Re1+ Ne5 20. Qg5+ Ke8 21. Qg8+ Ke7 22. Qg5+ Ke8 23. Nxe5 dxe5 24. Qxe5+ Be6 25. Qxd5 Qxe1+ 26. Kxe1 Bxd5 27. Bb1 c5 28. f3 c4 29. h4 c3 30. h5 Rc8 31. h6 c2 32. Bxc2 Rxc2 33. Rh5 Rc1+ 34. Kd2 Rc8 35. h7 Ke7 36. h8=Q Rxh8 37. Rxh8 Bxa2 38. Rh5 b6 39. f4 Kd6 40. Kc3 Bd5 41. g4 Kc5 42. Rh8 b5 43. Rc8+ Bc6 44. Rc7 b4+ 45. Kd3 a5 46. Rxf7 a4 47. f5 a3 48. Re7 b3 49. Kc3 b2 50. Re1 Bd5 51. g5 Ba2 52. Kc2 Kb4 53. g6 Bb3+ 54. Kb1 Bc4 55. Re3 Bb5 56. Rf3 Bc6 57. Re3 Bd7 58. Ka2 Bxf5 59. Rb3+ Kc5 60. g7 Be6 61. Kxa3 Bxb3 62. Kxb2 Kb4 63. Kc1 Kc3 64. Kb1 Bd5 65. Kc1 Kd4 66. Kd2 Ke5 67. Kc3 Kf6 68. g8=Q Bxg8 1/2-1/2\n"},{"game":3,"opening":"Ruy Lopez (Morphy)","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","black":"Stockfish 19 (Skill 20)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":155,"avgBotDepth":9.76,"avgBotMs":1361,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5c6","d7c6","e1g1","c8g4","h2h3","g4f3","d1f3","d8f6","f3g3","g8e7","d2d3","e7g6","c1g5","f6e6","b1d2","f8e7","d2c4","e7g5","g3g5","f7f6","g5g4","e6g4","h3g4","g6f8","g4g5","f8e6","g5f6","g7f6","c4e3","h7h5","a1d1","h5h4","e3f5","e8f7","d3d4","e5d4","g1h2","c6c5","d1d3","c5c4","d3d2","a8d8","f1d1","c7c5","f2f3","e6f4","g2g3","h4g3","h2g3","f4e6","g3f2","d8g8","f5d6","f7e7","d6f5","e7d7","f5e3","e6f4","e3g4","d7e7","f2g3","f4g6","f3f4","e7f7","d2f2","h8h5","e4e5","g6e7","e5f6","e7d5","g3f3","h5h3","f3e4","f7e6","d1d4","c5d4","f6f7","g8d8","f7f8q","d8f8","e4d4","f8f4","f2f4","d5f4","g4f2","h3h5","d4c4","f4d5","f2d3","e6d6","c4b3","h5h3","a2a3","b7b5","a3a4","h3g3","a4b5","a6b5","b3a2","g3g4","a2b3","g4c4","c2c3","d5f6","d3b4","f6d7","b4c2","c4e4","c2d4","d6c5","b3c2","e4g4","c2b3","g4e4","b3c2","c5b6","b2b4","e4e1","c2d2","e1e5","c3c4","b5c4","d2c3","e5h5","c3c4","h5h2","c4d5","b6c7","d4e6","c7b8","b4b5","b8c8","d5c4","h2h1","c4d5","h1h2","d5c4","h2e2","e6d4","d7e5","c4d5","e2e3","d4c2","e3e2","c2d4","e2e3","d4c2","e3e2","c2d4"],"sanMoves":["e4","e5","Nf3","Nc6","Bb5","a6","Bxc6","dxc6","O-O","Bg4","h3","Bxf3","Qxf3","Qf6","Qg3","Ne7","d3","Ng6","Bg5","Qe6","Nd2","Be7","Nc4","Bxg5","Qxg5","f6","Qg4","Qxg4","hxg4","Nf8","g5","Ne6","gxf6","gxf6","Ne3","h5","Rad1","h4","Nf5","Kf7","d4","exd4","Kh2","c5","Rd3","c4","Rd2","Rad8","Rfd1","c5","f3","Nf4","g3","hxg3+","Kxg3","Ne6","Kf2","Rdg8","Nd6+","Ke7","Nf5+","Kd7","Ne3","Nf4","Ng4","Ke7","Kg3","Ng6","f4","Kf7","Rf2","Rh5","e5","Ne7","exf6","Nd5","Kf3","Rh3+","Ke4","Ke6","Rxd4","cxd4","f7","Rd8","f8=Q","Rxf8","Kxd4","Rxf4+","Rxf4","Nxf4","Nf2","Rh5","Kxc4","Nd5","Nd3","Kd6","Kb3","Rh3","a3","b5","a4","Rg3","axb5","axb5","Ka2","Rg4","Kb3","Rc4","c3","Nf6","Nb4","Nd7","Nc2","Re4","Nd4","Kc5","Kc2","Rg4","Kb3","Re4","Kc2","Kb6","b4","Re1","Kd2","Re5","c4","bxc4","Kc3","Rh5","Kxc4","Rh2","Kd5","Kc7","Ne6+","Kb8","b5","Kc8","Kc4","Rh1","Kd5","Rh2","Kc4","Re2","Nd4","Ne5+","Kd5","Re3","Nc2","Re2","Nd4","Re3","Nc2","Re2","Nd4"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"3\"]\n[White \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Black \"Stockfish 19 (Skill 20)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Ruy Lopez (Morphy)\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O Bg4 6. h3 Bxf3 7. Qxf3 Qf6 8. Qg3 Ne7 9. d3 Ng6 10. Bg5 Qe6 11. Nd2 Be7 12. Nc4 Bxg5 13. Qxg5 f6 14. Qg4 Qxg4 15. hxg4 Nf8 16. g5 Ne6 17. gxf6 gxf6 18. Ne3 h5 19. Rad1 h4 20. Nf5 Kf7 21. d4 exd4 22. Kh2 c5 23. Rd3 c4 24. Rd2 Rad8 25. Rfd1 c5 26. f3 Nf4 27. g3 hxg3+ 28. Kxg3 Ne6 29. Kf2 Rdg8 30. Nd6+ Ke7 31. Nf5+ Kd7 32. Ne3 Nf4 33. Ng4 Ke7 34. Kg3 Ng6 35. f4 Kf7 36. Rf2 Rh5 37. e5 Ne7 38. exf6 Nd5 39. Kf3 Rh3+ 40. Ke4 Ke6 41. Rxd4 cxd4 42. f7 Rd8 43. f8=Q Rxf8 44. Kxd4 Rxf4+ 45. Rxf4 Nxf4 46. Nf2 Rh5 47. Kxc4 Nd5 48. Nd3 Kd6 49. Kb3 Rh3 50. a3 b5 51. a4 Rg3 52. axb5 axb5 53. Ka2 Rg4 54. Kb3 Rc4 55. c3 Nf6 56. Nb4 Nd7 57. Nc2 Re4 58. Nd4 Kc5 59. Kc2 Rg4 60. Kb3 Re4 61. Kc2 Kb6 62. b4 Re1 63. Kd2 Re5 64. c4 bxc4 65. Kc3 Rh5 66. Kxc4 Rh2 67. Kd5 Kc7 68. Ne6+ Kb8 69. b5 Kc8 70. Kc4 Rh1 71. Kd5 Rh2 72. Kc4 Re2 73. Nd4 Ne5+ 74. Kd5 Re3 75. Nc2 Re2 76. Nd4 Re3 77. Nc2 Re2 78. Nd4 1/2-1/2\n"},{"game":4,"opening":"Ruy Lopez (Morphy)","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Skill 20)","black":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":129,"avgBotDepth":10.33,"avgBotMs":1229,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5c6","d7c6","e1g1","f8d6","d2d4","c8g4","d4e5","g4f3","d1f3","d6e5","f3b3","d8h4","g2g3","h4e4","b1c3","e5c3","b3b7","a8d8","b2c3","g8f6","c1a3","e8d7","f1e1","d8b8","b7a7","b8a8","e1e4","a8a7","e4e7","d7c8","e7f7","f6e4","a1e1","e4g5","f7f5","h7h6","h2h4","g5h7","f5f7","h8g8","g1h2","a7b7","h2g2","a6a5","f7f5","a5a4","f5a5","c8b8","e1e6","b7a7","a5e5","b8b7","a3e7","h7f8","e7f8","g8f8","f2f4","f8d8","g2f3","a7a8","e5e4","c6c5","e6e5","d8d2","e4e2","d2e2","f3e2","b7c6","e5e7","a8g8","e2f3","a4a3","f4f5","c5c4","f3g4","c6d6","e7e6","d6d7","g4h5","g8e8","e6e8","d7e8","h5g6","e8f8","g3g4","c7c5","f5f6","g7f6","g6f6","h6h5","g4g5","f8e8","f6g7","e8e7","g5g6","e7e6","g7h7","e6f5","g6g7","f5g4","g7g8q","g4h4","h7g6","h4g3","g6f7","g3f2","f7g6","h5h4","g8e6","h4h3","e6h3","f2e2","h3d7","e2e3","d7d5","e3e2","g6f6","e2e3","f6g6","e3e2","g6h6","e2e3","h6g6"],"sanMoves":["e4","e5","Nf3","Nc6","Bb5","a6","Bxc6","dxc6","O-O","Bd6","d4","Bg4","dxe5","Bxf3","Qxf3","Bxe5","Qb3","Qh4","g3","Qxe4","Nc3","Bxc3","Qxb7","Rd8","bxc3","Nf6","Ba3","Kd7","Rfe1","Rb8","Qa7","Ra8","Rxe4","Rxa7","Re7+","Kc8","Rxf7","Ne4","Re1","Ng5","Rf5","h6","h4","Nh7","Rf7","Rg8","Kh2","Rb7","Kg2","a5","Rf5","a4","Ra5","Kb8","Re6","Ra7","Rae5","Kb7","Be7","Nf8","Bxf8","Rxf8","f4","Rd8","Kf3","Raa8","Re4","c5","R6e5","Rd2","Re2","Rxe2","Kxe2","Kc6","Re7","Rg8","Kf3","a3","f5","c4","Kg4","Kd6","Re6+","Kd7","Kh5","Re8","Rxe8","Kxe8","Kg6","Kf8","g4","c5","f6","gxf6","Kxf6","h5","g5","Ke8","Kg7","Ke7","g6","Ke6","Kh7","Kf5","g7","Kg4","g8=Q+","Kxh4","Kg6","Kg3","Kf7+","Kf2","Kg6","h4","Qe6","h3","Qxh3","Ke2","Qd7","Ke3","Qd5","Ke2","Kf6","Ke3","Kg6","Ke2","Kh6","Ke3","Kg6"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"4\"]\n[White \"Stockfish 19 (Skill 20)\"]\n[Black \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Ruy Lopez (Morphy)\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O Bd6 6. d4 Bg4 7. dxe5 Bxf3 8. Qxf3 Bxe5 9. Qb3 Qh4 10. g3 Qxe4 11. Nc3 Bxc3 12. Qxb7 Rd8 13. bxc3 Nf6 14. Ba3 Kd7 15. Rfe1 Rb8 16. Qa7 Ra8 17. Rxe4 Rxa7 18. Re7+ Kc8 19. Rxf7 Ne4 20. Re1 Ng5 21. Rf5 h6 22. h4 Nh7 23. Rf7 Rg8 24. Kh2 Rb7 25. Kg2 a5 26. Rf5 a4 27. Ra5 Kb8 28. Re6 Ra7 29. Rae5 Kb7 30. Be7 Nf8 31. Bxf8 Rxf8 32. f4 Rd8 33. Kf3 Raa8 34. Re4 c5 35. R6e5 Rd2 36. Re2 Rxe2 37. Kxe2 Kc6 38. Re7 Rg8 39. Kf3 a3 40. f5 c4 41. Kg4 Kd6 42. Re6+ Kd7 43. Kh5 Re8 44. Rxe8 Kxe8 45. Kg6 Kf8 46. g4 c5 47. f6 gxf6 48. Kxf6 h5 49. g5 Ke8 50. Kg7 Ke7 51. g6 Ke6 52. Kh7 Kf5 53. g7 Kg4 54. g8=Q+ Kxh4 55. Kg6 Kg3 56. Kf7+ Kf2 57. Kg6 h4 58. Qe6 h3 59. Qxh3 Ke2 60. Qd7 Ke3 61. Qd5 Ke2 62. Kf6 Ke3 63. Kg6 Ke2 64. Kh6 Ke3 65. Kg6 1/2-1/2\n"},{"game":5,"opening":"Sicilian Open","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","black":"Stockfish 19 (Skill 20)","outcome":"draw","result":"1/2-1/2","termination":"ply-cap-draw","plies":200,"avgBotDepth":10.47,"avgBotMs":1124,"uciMoves":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","f1d3","g7g6","e1g1","f8g7","c1e3","f6g4","d1c1","e8g8","f1d1","g4e3","c1e3","b8c6","d4c6","b7c6","d3c4","a8b8","a1b1","d8a5","h2h3","a5b4","c4b3","b4b6","e3b6","b8b6","a2a3","c8d7","b3c4","f8b8","c3a4","b6b7","b2b3","a6a5","d1d3","h7h5","b1d1","h5h4","a4c5","d6c5","d3d7","g7d4","d7b7","b8b7","g1f1","g8f8","f1e2","e7e6","f2f4","f8e7","e4e5","b7a7","a3a4","g6g5","f4g5","d4e5","e2f3","e5g3","f3g4","a7a8","c4e2","a8g8","e2f3","f7f5","g4h5","g3f4","h5h4","g8g5","g2g4","g5g8","g4g5","g8g5","f3h5","e7f6","d1d3","g5g1","h5e8","g1g8","e8h5","g8g2","h5e8","g2g8","e8h5","c5c4","d3f3","f4d2","f3f1","g8g2","h5f3","g2g8","f3c6","g8g7","b3c4","d2e3","c6e4","e3b6","e4f3","b6e3","f3e4","g7g5","f1f3","e3c5","e4c6","g5g8","c6e8","g8e8","h4g3","e8g8","g3h2","f6e7","h3h4","g8c8","h4h5","c5d6","h2h3","c8h8","h3h4","d6e5","f3h3","e5f6","h4g3","e6e5","h5h6","h8h7","c4c5","e7e6","c5c6","f6d8","h3h5","e6f6","c2c4","f6g6","h5h1","d8c7","g3f3","e5e4","f3e3","h7h6","h1h6","g6h6","e3d4","h6g5","d4e3","g5h4","e3d4","h4g5","d4e3","g5h6","e3d4","f5f4","d4e4","h6g6","c4c5","g6g5","e4f3","g5f5","f3f2","f5e5","f2e2","e5d5","e2d3","d5c5","d3e4","c5c4","e4f3","c4b4","f3e4","b4a4","e4d4","a4b3","d4e4","a5a4","e4f3","b3a3","f3e4","a3a2","e4d4","a4a3","d4d5","a2b2","d5e6","a3a2","e6d7","a2a1q","d7c7","a1d1","c7b6","d1d4","b6b7","f4f3","c6c7","d4d5"],"sanMoves":["e4","c5","Nf3","d6","d4","cxd4","Nxd4","Nf6","Nc3","a6","Bd3","g6","O-O","Bg7","Be3","Ng4","Qc1","O-O","Rd1","Nxe3","Qxe3","Nc6","Nxc6","bxc6","Bc4","Rb8","Rab1","Qa5","h3","Qb4","Bb3","Qb6","Qxb6","Rxb6","a3","Bd7","Bc4","Rfb8","Na4","R6b7","b3","a5","Rd3","h5","Rbd1","h4","Nc5","dxc5","Rxd7","Bd4","Rxb7","Rxb7","Kf1","Kf8","Ke2","e6","f4","Ke7","e5","Ra7","a4","g5","fxg5","Bxe5","Kf3","Bg3","Kg4","Ra8","Be2","Rg8","Bf3","f5+","Kh5","Bf4","Kxh4","Rxg5","g4","Rg8","g5","Rxg5","Bh5","Kf6","Rd3","Rg1","Be8","Rg8","Bh5","Rg2","Be8","Rg8","Bh5","c4","Rf3","Bd2","Rf1","Rg2","Bf3","Rg8","Bxc6","Rg7","bxc4","Be3","Be4","Bb6","Bf3","Be3","Be4","Rg5","Rf3","Bc5","Bc6","Rg8","Be8","Rxe8","Kg3","Rg8+","Kh2","Ke7","h4","Rc8","h5","Bd6+","Kh3","Rh8","Kh4","Be5","Rh3","Bf6+","Kg3","e5","h6","Rh7","c5","Ke6","c6","Bd8","Rh5","Kf6","c4","Kg6","Rh1","Bc7","Kf3","e4+","Ke3","Rxh6","Rxh6+","Kxh6","Kd4","Kg5","Ke3","Kh4","Kd4","Kg5","Ke3","Kh6","Kd4","f4","Kxe4","Kg6","c5","Kg5","Kf3","Kf5","Kf2","Ke5","Ke2","Kd5","Kd3","Kxc5","Ke4","Kc4","Kf3","Kb4","Ke4","Kxa4","Kd4","Kb3","Ke4","a4","Kf3","Ka3","Ke4","Ka2","Kd4","a3","Kd5","Kb2","Ke6","a2","Kd7","a1=Q","Kxc7","Qd1","Kb6","Qd4+","Kb7","f3","c7","Qd5+"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"5\"]\n[White \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Black \"Stockfish 19 (Skill 20)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Sicilian Open\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bd3 g6 7. O-O Bg7 8. Be3 Ng4 9. Qc1 O-O 10. Rd1 Nxe3 11. Qxe3 Nc6 12. Nxc6 bxc6 13. Bc4 Rb8 14. Rab1 Qa5 15. h3 Qb4 16. Bb3 Qb6 17. Qxb6 Rxb6 18. a3 Bd7 19. Bc4 Rfb8 20. Na4 R6b7 21. b3 a5 22. Rd3 h5 23. Rbd1 h4 24. Nc5 dxc5 25. Rxd7 Bd4 26. Rxb7 Rxb7 27. Kf1 Kf8 28. Ke2 e6 29. f4 Ke7 30. e5 Ra7 31. a4 g5 32. fxg5 Bxe5 33. Kf3 Bg3 34. Kg4 Ra8 35. Be2 Rg8 36. Bf3 f5+ 37. Kh5 Bf4 38. Kxh4 Rxg5 39. g4 Rg8 40. g5 Rxg5 41. Bh5 Kf6 42. Rd3 Rg1 43. Be8 Rg8 44. Bh5 Rg2 45. Be8 Rg8 46. Bh5 c4 47. Rf3 Bd2 48. Rf1 Rg2 49. Bf3 Rg8 50. Bxc6 Rg7 51. bxc4 Be3 52. Be4 Bb6 53. Bf3 Be3 54. Be4 Rg5 55. Rf3 Bc5 56. Bc6 Rg8 57. Be8 Rxe8 58. Kg3 Rg8+ 59. Kh2 Ke7 60. h4 Rc8 61. h5 Bd6+ 62. Kh3 Rh8 63. Kh4 Be5 64. Rh3 Bf6+ 65. Kg3 e5 66. h6 Rh7 67. c5 Ke6 68. c6 Bd8 69. Rh5 Kf6 70. c4 Kg6 71. Rh1 Bc7 72. Kf3 e4+ 73. Ke3 Rxh6 74. Rxh6+ Kxh6 75. Kd4 Kg5 76. Ke3 Kh4 77. Kd4 Kg5 78. Ke3 Kh6 79. Kd4 f4 80. Kxe4 Kg6 81. c5 Kg5 82. Kf3 Kf5 83. Kf2 Ke5 84. Ke2 Kd5 85. Kd3 Kxc5 86. Ke4 Kc4 87. Kf3 Kb4 88. Ke4 Kxa4 89. Kd4 Kb3 90. Ke4 a4 91. Kf3 Ka3 92. Ke4 Ka2 93. Kd4 a3 94. Kd5 Kb2 95. Ke6 a2 96. Kd7 a1=Q 97. Kxc7 Qd1 98. Kb6 Qd4+ 99. Kb7 f3 100. c7 Qd5+ *\n"},{"game":6,"opening":"Sicilian Open","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Skill 20)","black":"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)","outcome":"loss","result":"1-0","termination":"checkmate","plies":105,"avgBotDepth":7.78,"avgBotMs":1297,"uciMoves":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","e7e5","d4b5","g8f6","c1g5","c8e6","g5f6","g7f6","b1d2","a7a6","b5c3","h8g8","d2c4","b8c6","c3d5","f6f5","e4f5","e6f5","c2c3","f5e4","h2h4","e4g2","f1g2","g8g2","c4b6","a8b8","d1d3","g2g6","h4h5","g6g7","e1c1","f8e7","a2a4","e7g5","c1b1","c6e7","f2f4","e7d5","b6d5","g5f4","d1f1","f4h6","d5f6","e8e7","d3f5","d8c8","f6d5","e7f8","f5f6","c8c5","f6e7","f8g8","d5f6","g8h8","f1d1","c5c6","h1f1","h6g5","d1d6","g5f6","e7f6","c6e4","b1c1","e4e3","c1c2","e3e2","d6d2","e2g4","b2b4","g4e4","c2b3","h7h6","f1g1","b8g8","f6h6","e4h7","h6f6","h7h5","g1g2","h5h7","g2h2","g8c8","h2h7","h8h7","f6f5","h7g8","f5c8","g8h7","c8f5","g7g6","f5f7","h7h6","d2h2","h6g5","h2g2","g5h5","f7g6","h5h4","g2h2"],"sanMoves":["e4","c5","Nf3","d6","d4","cxd4","Nxd4","e5","Nb5","Nf6","Bg5","Be6","Bxf6","gxf6","Nd2","a6","Nc3","Rg8","Nc4","Nc6","Nd5","f5","exf5","Bxf5","c3","Be4","h4","Bxg2","Bxg2","Rxg2","Ncb6","Rb8","Qd3","Rg6","h5","Rg7","O-O-O","Be7","a4","Bg5+","Kb1","Ne7","f4","Nxd5","Nxd5","Bxf4","Rdf1","Bh6","Nf6+","Ke7","Qf5","Qc8","Nd5+","Kf8","Qf6","Qc5","Qe7+","Kg8","Nf6+","Kh8","Rd1","Qc6","Rhf1","Bg5","Rxd6","Bxf6","Qxf6","Qe4+","Kc1","Qe3+","Kc2","Qe2+","Rd2","Qg4","b4","Qe4+","Kb3","h6","Rg1","Rg8","Qxh6+","Qh7","Qf6","Qxh5","Rgg2","Qh7","Rh2","Rc8","Rxh7+","Kxh7","Qf5+","Kg8","Qxc8+","Kh7","Qf5+","Rg6","Qxf7+","Kh6","Rh2+","Kg5","Rg2+","Kh5","Qxg6+","Kh4","Rh2#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"6\"]\n[White \"Stockfish 19 (Skill 20)\"]\n[Black \"HiddenQueen-Bot (v2-vs-sf-full-d6, d12)\"]\n[Result \"1-0\"]\n[Opening \"Sicilian Open\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 e5 5. Nb5 Nf6 6. Bg5 Be6 7. Bxf6 gxf6 8. Nd2 a6 9. Nc3 Rg8 10. Nc4 Nc6 11. Nd5 f5 12. exf5 Bxf5 13. c3 Be4 14. h4 Bxg2 15. Bxg2 Rxg2 16. Ncb6 Rb8 17. Qd3 Rg6 18. h5 Rg7 19. O-O-O Be7 20. a4 Bg5+ 21. Kb1 Ne7 22. f4 Nxd5 23. Nxd5 Bxf4 24. Rdf1 Bh6 25. Nf6+ Ke7 26. Qf5 Qc8 27. Nd5+ Kf8 28. Qf6 Qc5 29. Qe7+ Kg8 30. Nf6+ Kh8 31. Rd1 Qc6 32. Rhf1 Bg5 33. Rxd6 Bxf6 34. Qxf6 Qe4+ 35. Kc1 Qe3+ 36. Kc2 Qe2+ 37. Rd2 Qg4 38. b4 Qe4+ 39. Kb3 h6 40. Rg1 Rg8 41. Qxh6+ Qh7 42. Qf6 Qxh5 43. Rgg2 Qh7 44. Rh2 Rc8 45. Rxh7+ Kxh7 46. Qf5+ Kg8 47. Qxc8+ Kh7 48. Qf5+ Rg6 49. Qxf7+ Kh6 50. Rh2+ Kg5 51. Rg2+ Kh5 52. Qxg6+ Kh4 53. Rh2# 1-0\n"}]};
+    const s = DATA.summary;
+    document.getElementById('subtitle').textContent =
+      s.totalGames + ' games · 25 balanced opening pairs · ' +
+      'Bot avg depth ' + s.avgBotDepth + ' (' + s.avgBotMs + ' ms/move) vs Stockfish 19 (UCI_Elo ' + s.sfElo + ', ' + s.sfMovetimeMs + ' ms/move)';
+    document.getElementById('statsBar').innerHTML =
+      '<span class="stat-pill">W/D/L: <strong>' + s.wins + '/' + s.draws + '/' + s.losses + '</strong></span>' +
+      '<span class="stat-pill">Score: <strong>' + s.score + '/' + s.totalGames + ' (' + s.winRatePct + '%)</strong></span>' +
+      (s.estimatedElo !== null
+        ? '<span class="stat-pill">Elo: <strong>~' + s.estimatedElo + '</strong> [' + s.estimatedEloLow + '–' + s.estimatedEloHigh + ']</span>'
+        : '');
+
+    const SYM = { p:'pawn', r:'rook', n:'knight', b:'bishop', q:'queen', k:'king' };
+    const VAL = { p:1, n:3, b:3, r:5, q:9, k:0 };
+    const ORDER = { q:0, r:1, b:2, n:3, p:4, k:5 };
+    const FILES = 'abcdefgh';
+    const RANKS = '12345678';
+
+    function startBoard() {
+      const b = new Array(64).fill(null);
+      const back = ['r','n','b','q','k','b','n','r'];
+      for (let f = 0; f < 8; f++) {
+        b[f] = { c:'w', r:back[f] };
+        b[8+f] = { c:'w', r:'p' };
+        b[48+f] = { c:'b', r:'p' };
+        b[56+f] = { c:'b', r:back[f] };
+      }
+      return b;
+    }
+
+    function sqIdx(alg) {
+      return (alg.charCodeAt(1) - 49) * 8 + (alg.charCodeAt(0) - 97);
+    }
+
+    function computeSnapshots(uciMoves, sanMoves) {
+      const snaps = [{ board: startBoard(), from: -1, to: -1, capW: [], capB: [], inCheck: false, turn: 'w' }];
+      for (let i = 0; i < uciMoves.length; i++) {
+        const uci = uciMoves[i];
+        const san = sanMoves[i] || '';
+        const prev = snaps[snaps.length - 1];
+        const b = prev.board.map(x => x ? { c: x.c, r: x.r } : null);
+        const capW = prev.capW.slice();
+        const capB = prev.capB.slice();
+        const from = sqIdx(uci.slice(0,2));
+        const to = sqIdx(uci.slice(2,4));
+        const promo = uci[4] || null;
+        const p = b[from];
+        if (!p) { snaps.push({ board: b, from, to, capW, capB, inCheck: false, turn: prev.turn === 'w' ? 'b' : 'w' }); continue; }
+        let captured = b[to];
+        if (p.r === 'p' && Math.abs((from % 8) - (to % 8)) === 1 && !captured) {
+          const capSq = Math.floor(from / 8) * 8 + (to % 8);
+          captured = b[capSq];
+          b[capSq] = null;
+        }
+        if (captured) {
+          if (p.c === 'w') capW.push(captured.r);
+          else capB.push(captured.r);
+        }
+        if (p.r === 'k' && Math.abs((from % 8) - (to % 8)) === 2) {
+          const rRank = Math.floor(from / 8) * 8;
+          if (to % 8 === 6) { b[rRank + 5] = b[rRank + 7]; b[rRank + 7] = null; }
+          if (to % 8 === 2) { b[rRank + 3] = b[rRank + 0]; b[rRank + 0] = null; }
+        }
+        b[to] = promo ? { c: p.c, r: promo } : p;
+        b[from] = null;
+        snaps.push({
+          board: b,
+          from,
+          to,
+          capW,
+          capB,
+          inCheck: san.includes('+') || san.includes('#'),
+          turn: p.c === 'w' ? 'b' : 'w',
+        });
+      }
+      return snaps;
+    }
+
+    function materialDiff(board) {
+      let w = 0, b = 0;
+      for (const p of board) {
+        if (!p) continue;
+        if (p.c === 'w') w += VAL[p.r];
+        else b += VAL[p.r];
+      }
+      return w - b;
+    }
+
+    function renderCapsHtml(colorCaptured, list, diff) {
+      const sorted = list.slice().sort((a,b) => ORDER[a] - ORDER[b]);
+      const pieceColor = colorCaptured === 'w' ? 'b' : 'w';
+      let html = sorted.map(r => '<svg class="hq-piece hq-piece--' + pieceColor + '" viewBox="0 0 48 48"><use href="#hq-' + SYM[r] + '"/></svg>').join('');
+      if (diff > 0) html += '<span class="mat-badge mono">+' + diff + '</span>';
+      return html;
+    }
+
+    let filter = 'all';
+    let query = '';
+    let currentGame = DATA.games[0];
+    let snaps = computeSnapshots(currentGame.uciMoves, currentGame.sanMoves);
+    let ply = 0;
+    let flipped = false;
+    let autoplayTimer = null;
+
+    function stopAutoplay() {
+      if (autoplayTimer) { clearInterval(autoplayTimer); autoplayTimer = null; }
+      document.getElementById('btnPlay').textContent = 'Autoplay';
+    }
+
+    function renderGameList() {
+      const list = document.getElementById('gameList');
+      list.innerHTML = '';
+      const q = query.trim().toLowerCase();
+      let shown = 0;
+      for (const g of DATA.games) {
+        if (filter !== 'all' && g.outcome !== filter) continue;
+        if (q && !g.opening.toLowerCase().includes(q) && !String(g.game).includes(q)) continue;
+        shown++;
+        const btn = document.createElement('button');
+        btn.className = 'game-item' + (g.game === currentGame.game ? ' active' : '');
+        btn.innerHTML =
+          '<span class="mono">#' + String(g.game).padStart(3,'0') + '</span>' +
+          '<span><strong>' + g.opening + '</strong><br><span style="color:var(--muted)">Bot ' + (g.botColor === 'w' ? 'White' : 'Black') + ' · ' + g.plies + ' plies</span></span>' +
+          '<span class="outcome outcome-' + g.outcome + '">' + g.outcome + '</span>';
+        btn.onclick = () => selectGame(g);
+        list.appendChild(btn);
+      }
+      document.getElementById('countLine').textContent = 'Showing ' + shown + ' of ' + DATA.games.length + ' games';
+    }
+
+    function renderBoard() {
+      const snap = snaps[ply];
+      const boardEl = document.getElementById('board');
+      const diff = materialDiff(snap.board);
+      const frag = document.createDocumentFragment();
+      for (let row = 0; row < 8; row++) {
+        const rank = flipped ? row : 7 - row;
+        for (let col = 0; col < 8; col++) {
+          const file = flipped ? 7 - col : col;
+          const idx = rank * 8 + file;
+          const isDark = (file + rank) % 2 === 0;
+          const p = snap.board[idx];
+          const isCheckKing = snap.inCheck && p && p.r === 'k' && p.c === snap.turn;
+          const sq = document.createElement('div');
+          sq.className = 'sq' +
+            (isDark ? ' dark' : '') +
+            (idx === snap.from || idx === snap.to ? ' last' : '') +
+            (isCheckKing ? ' check' : '');
+          if (col === 0) sq.innerHTML += '<span class="coord-r">' + RANKS[rank] + '</span>';
+          if (row === 7) sq.innerHTML += '<span class="coord-f">' + FILES[file] + '</span>';
+          if (p) {
+            sq.innerHTML += '<svg class="hq-piece hq-piece--' + p.c + '" viewBox="0 0 48 48"><use href="#hq-' + SYM[p.r] + '"/></svg>';
+          }
+          frag.appendChild(sq);
+        }
+      }
+      boardEl.innerHTML = '';
+      boardEl.appendChild(frag);
+
+      const topColor = flipped ? 'w' : 'b';
+      const bottomColor = flipped ? 'b' : 'w';
+      document.getElementById('topPlayer').textContent = topColor === 'w' ? currentGame.white : currentGame.black;
+      document.getElementById('topRole').textContent = topColor === 'w' ? 'White' : 'Black';
+      document.getElementById('topCaps').innerHTML = renderCapsHtml(
+        topColor,
+        topColor === 'w' ? snap.capW : snap.capB,
+        topColor === 'w' ? diff : -diff,
+      );
+      document.getElementById('bottomPlayer').textContent = bottomColor === 'w' ? currentGame.white : currentGame.black;
+      document.getElementById('bottomRole').textContent = bottomColor === 'w' ? 'White' : 'Black';
+      document.getElementById('bottomCaps').innerHTML = renderCapsHtml(
+        bottomColor,
+        bottomColor === 'w' ? snap.capW : snap.capB,
+        bottomColor === 'w' ? diff : -diff,
+      );
+
+      const slider = document.getElementById('plySlider');
+      slider.max = String(snaps.length - 1);
+      slider.value = String(ply);
+      document.getElementById('plyReadout').textContent = ply + '/' + (snaps.length - 1);
+
+      document.getElementById('btnPrev').disabled = ply <= 0;
+      document.getElementById('btnStart').disabled = ply <= 0;
+      document.getElementById('btnNext').disabled = ply >= snaps.length - 1;
+      document.getElementById('btnEnd').disabled = ply >= snaps.length - 1;
+
+      let activeCell = null;
+      document.querySelectorAll('td.ply').forEach(td => {
+        const isCur = Number(td.dataset.ply) === ply;
+        td.classList.toggle('cur', isCur);
+        if (isCur) activeCell = td;
+      });
+      if (activeCell) {
+        const container = document.getElementById('movesScroll');
+        const top = activeCell.offsetTop;
+        const bottom = top + activeCell.offsetHeight;
+        if (top < container.scrollTop) container.scrollTop = top - 6;
+        else if (bottom > container.scrollTop + container.clientHeight) {
+          container.scrollTop = bottom - container.clientHeight + 6;
+        }
+      }
+    }
+
+    function renderMoves() {
+      const t = document.getElementById('moveTable');
+      t.innerHTML = '';
+      for (let i = 0; i < currentGame.sanMoves.length; i += 2) {
+        const tr = document.createElement('tr');
+        const num = Math.floor(i/2) + 1;
+        const w = currentGame.sanMoves[i] || '';
+        const b = currentGame.sanMoves[i+1] || '';
+        tr.innerHTML =
+          '<td class="num">' + num + '.</td>' +
+          '<td class="ply" data-ply="' + (i+1) + '">' + w + '</td>' +
+          (b ? '<td class="ply" data-ply="' + (i+2) + '">' + b + '</td>' : '<td></td>');
+        t.appendChild(tr);
+      }
+      t.querySelectorAll('td.ply').forEach(td => {
+        td.onclick = () => { stopAutoplay(); ply = Number(td.dataset.ply); renderBoard(); };
+      });
+    }
+
+    function selectGame(g) {
+      stopAutoplay();
+      currentGame = g;
+      snaps = computeSnapshots(g.uciMoves, g.sanMoves);
+      ply = Math.min(g.bookPlies || 0, snaps.length - 1);
+      flipped = g.botColor === 'b';
+      document.getElementById('gameTitle').textContent =
+        'Game #' + g.game + ' — ' + g.opening + ' (' + g.result + ', ' + g.termination + ')';
+      document.getElementById('gameMeta').textContent =
+        'Bot played ' + (g.botColor === 'w' ? 'White' : 'Black') +
+        ' · avg depth ' + g.avgBotDepth + ' (' + g.avgBotMs + ' ms/move) · ' + g.plies + ' plies';
+      document.getElementById('pgnBox').value = g.pgn;
+      renderGameList();
+      renderMoves();
+      renderBoard();
+    }
+
+    document.querySelectorAll('#filterBar .btn').forEach(btn => {
+      btn.onclick = () => {
+        filter = btn.dataset.filter;
+        document.querySelectorAll('#filterBar .btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        renderGameList();
+      };
+    });
+    document.getElementById('searchBox').oninput = (e) => { query = e.target.value; renderGameList(); };
+    document.getElementById('plySlider').oninput = (e) => { stopAutoplay(); ply = Number(e.target.value); renderBoard(); };
+    document.getElementById('btnStart').onclick = () => { stopAutoplay(); ply = 0; renderBoard(); };
+    document.getElementById('btnPrev').onclick = () => { stopAutoplay(); if (ply > 0) { ply--; renderBoard(); } };
+    document.getElementById('btnNext').onclick = () => { stopAutoplay(); if (ply < snaps.length - 1) { ply++; renderBoard(); } };
+    document.getElementById('btnEnd').onclick = () => { stopAutoplay(); ply = snaps.length - 1; renderBoard(); };
+    document.getElementById('btnFlip').onclick = () => { flipped = !flipped; renderBoard(); };
+    document.getElementById('btnPlay').onclick = () => {
+      if (autoplayTimer) { stopAutoplay(); return; }
+      document.getElementById('btnPlay').textContent = 'Pause';
+      autoplayTimer = setInterval(() => {
+        if (ply < snaps.length - 1) { ply++; renderBoard(); }
+        else { stopAutoplay(); }
+      }, 450);
+    };
+    document.getElementById('btnCopyPgn').onclick = () => {
+      navigator.clipboard?.writeText(currentGame.pgn);
+      const btn = document.getElementById('btnCopyPgn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy PGN'; }, 1400);
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (e.key === 'ArrowRight') { stopAutoplay(); if (ply < snaps.length - 1) { ply++; renderBoard(); } }
+      else if (e.key === 'ArrowLeft') { stopAutoplay(); if (ply > 0) { ply--; renderBoard(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); stopAutoplay(); ply = 0; renderBoard(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); stopAutoplay(); ply = snaps.length - 1; renderBoard(); }
+      else if (e.key === ' ') { e.preventDefault(); document.getElementById('btnPlay').click(); }
+      else if (e.key === 'f' || e.key === 'F') { flipped = !flipped; renderBoard(); }
+    });
+
+    selectGame(currentGame);
+  </script>
+</body>
+</html>

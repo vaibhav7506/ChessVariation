@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hidden Queen Bot vs Stockfish 19 — v2-check-sf2400</title>
+  <style>
+    :root {
+      --bg: #f2f0eb;
+      --surface: #faf9f6;
+      --well: #e8e5dd;
+      --border: #d8d4ca;
+      --border-strong: #aaa396;
+      --ink: #181a1d;
+      --muted: #5c6168;
+      --accent: #b4691e;
+      --accent-soft: #f5ebdf;
+      --win-bg: #e6f0ea;
+      --win-ink: #1f5c4b;
+      --loss-bg: #f9eded;
+      --loss-ink: #9f2d2d;
+      --draw-bg: #eae7df;
+      --draw-ink: #4b5058;
+      --sq-light: #eae5d9;
+      --sq-dark: #6e7f72;
+      --last-light: #e5dbbb;
+      --last-dark: #87946f;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      margin: 0;
+      font-family: ui-serif, Georgia, serif;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .nav-links a {
+      padding: 2px 8px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--well);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .nav-links a:hover { border-color: var(--accent); color: var(--accent); }
+    .stats-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+    .stat-pill {
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .stat-pill strong { color: var(--ink); }
+    main {
+      display: grid;
+      grid-template-columns: 300px minmax(320px, 520px) minmax(260px, 320px);
+      gap: 16px;
+      max-width: 1240px;
+      margin: 16px auto;
+      padding: 0 16px 24px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      main {
+        grid-template-columns: 1fr;
+        max-width: 560px;
+      }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 12px;
+      box-shadow: 0 2px 6px rgba(24,26,29,0.05);
+    }
+    .filters { display: flex; gap: 5px; margin-bottom: 6px; flex-wrap: wrap; }
+    .search-input {
+      width: 100%;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 12px;
+    }
+    .count-line {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .btn {
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--well); }
+    .btn[aria-pressed='true'] {
+      background: var(--ink);
+      color: var(--surface);
+      border-color: var(--ink);
+    }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .game-list {
+      max-height: 510px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .game-item {
+      display: grid;
+      grid-template-columns: 38px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      cursor: pointer;
+      text-align: left;
+      font-size: 12px;
+    }
+    .game-item:hover { background: var(--well); }
+    .game-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .outcome {
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .outcome-win { background: var(--win-bg); color: var(--win-ink); }
+    .outcome-loss { background: var(--loss-bg); color: var(--loss-ink); }
+    .outcome-draw { background: var(--draw-bg); color: var(--draw-ink); }
+
+    /* Player bar */
+    .player-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      margin: 6px 0;
+      min-height: 36px;
+    }
+    .player-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .player-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .caps {
+      display: inline-flex;
+      align-items: center;
+      gap: 0;
+      flex-shrink: 0;
+    }
+    .caps svg {
+      width: 17px;
+      height: 17px;
+      position: static;
+    }
+    .mat-badge {
+      margin-left: 4px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--well);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    /* Fixed 8x8 square board — empty ranks/files NEVER shrink */
+    .board-bezel {
+      width: 100%;
+      padding: 6px;
+      border: 1px solid #c6c0b3;
+      border-radius: 6px;
+      background: #e2ded5;
+      box-shadow: 0 10px 24px rgba(24,26,29,0.12);
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border: 1px solid #c6c0b3;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq.dark { background: var(--sq-dark); }
+    .sq.last { background: var(--last-light); }
+    .sq.dark.last { background: var(--last-dark); }
+    .sq.check { box-shadow: inset 0 0 0 3px #b33a3a, inset 0 0 14px rgba(179,58,58,0.28); }
+    .coord-r, .coord-f {
+      position: absolute;
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      color: #48544b;
+      z-index: 1;
+    }
+    .sq.dark .coord-r, .sq.dark .coord-f { color: #f1efe9; }
+    .coord-r { top: 3px; left: 4px; }
+    .coord-f { bottom: 3px; right: 4px; }
+    .hq-piece {
+      position: absolute;
+      inset: 8%;
+      width: 84%;
+      height: 84%;
+      display: block;
+      pointer-events: none;
+      user-select: none;
+      filter: drop-shadow(0 1px 1.2px rgba(16,18,21,0.28));
+      z-index: 2;
+    }
+    .hq-piece--w { color: #f7f5ef; --hq-piece-outline: #1e2125; --hq-piece-detail: #1e2125; }
+    .hq-piece--b { color: #23272c; --hq-piece-outline: #101215; --hq-piece-detail: #ddd9ce; }
+
+    .nav-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .nav-row .btn { flex: 1; min-width: 52px; }
+    .ply-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .ply-bar input[type='range'] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .moves-scroll {
+      max-height: 410px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      overflow-anchor: none;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px;
+      margin-top: 8px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 3px 6px; }
+    td.num { color: var(--muted); width: 34px; font-weight: 600; }
+    td.ply { cursor: pointer; border-radius: 3px; width: 42%; }
+    td.ply:hover { background: var(--surface); }
+    td.ply.cur { background: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
+    .meta-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+    .pgn-box {
+      width: 100%;
+      height: 76px;
+      margin-top: 8px;
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 11px;
+      resize: vertical;
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="hq-pawn" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M14 42 L14 38 L16.5 36.5 L19.4 27.6 L17.4 27.6 L17.4 25.1 L30.6 25.1 L30.6 27.6 L28.6 27.6 L31.5 36.5 L34 38 L34 42 Z" />
+        <circle cx="24" cy="19.25" r="5.3" />
+      </g>
+      <line x1="16.2" y1="38.2" x2="31.8" y2="38.2" fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-width="1.35" stroke-linecap="round" opacity="0.88" />
+    </symbol>
+    <symbol id="hq-rook" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L16 20 L12 18 L12 10 L17.5 10 L17.5 14.5 L21.25 14.5 L21.25 10 L26.75 10 L26.75 14.5 L30.5 14.5 L30.5 10 L36 10 L36 18 L32 20 L33.5 36.5 L36 38 L36 42 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="16.8" y1="20" x2="31.2" y2="20" stroke-width="1.4" />
+        <line x1="24" y1="24.5" x2="24" y2="30.8" stroke-width="1.8" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-knight" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L15.5 31.25 L21.5 23.5 L15 26.25 L11.5 23.75 L11.5 20.5 L19 13.75 L21.25 9 L24.25 12.25 L29.5 14 L34 20.5 L34.75 30 L33.25 36.5 L36 38 L36 42 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M24.8 14.3 L28.1 19.6 L29.4 33" stroke-width="1.45" />
+        <line x1="21.5" y1="23.5" x2="23.8" y2="20.4" stroke-width="1.4" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+      <circle cx="19" cy="18.25" r="1.35" fill="var(--hq-piece-detail, Canvas)" />
+    </symbol>
+    <symbol id="hq-bishop" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M12 42 L12 38 L14.5 36.5 L19 27.5 L17 27.5 L17 25 L31 25 L31 27.5 L29 27.5 L33.5 36.5 L36 38 L36 42 Z" />
+        <path d="M18.25 25 C15.25 20.5 16.5 14.7 24 10.2 C31.5 14.7 32.75 20.5 29.75 25 Z" />
+        <circle cx="24" cy="8.4" r="2.0" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.92">
+        <line x1="28.3" y1="15" x2="23.4" y2="19.9" stroke-width="2" />
+        <line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-queen" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M11 42 L11 38 L14 36.5 L17.5 27.25 L15.5 27.25 L15.5 24.75 L32.5 24.75 L32.5 27.25 L30.5 27.25 L34 36.5 L37 38 L37 42 Z" />
+        <path d="M16 24.75 L10.6 15.25 L17.25 20.5 L17.9 11.75 L21.75 19.75 L24 9.75 L26.25 19.75 L30.1 11.75 L30.75 20.5 L37.4 15.25 L32 24.75 Z" />
+        <circle cx="10.1" cy="14" r="1.95" />
+        <circle cx="17.7" cy="10.2" r="1.95" />
+        <circle cx="24" cy="7.9" r="2.2" />
+        <circle cx="30.3" cy="10.2" r="1.95" />
+        <circle cx="37.9" cy="14" r="1.95" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="16.9" y1="24.9" x2="31.1" y2="24.9" stroke-width="1.35" />
+        <line x1="13.8" y1="38.2" x2="34.2" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+    <symbol id="hq-king" viewBox="0 0 48 48">
+      <g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M22.3 4 L25.7 4 L25.7 7.1 L28.9 7.1 L28.9 10.2 L25.7 10.2 L25.7 15.2 L22.3 15.2 L22.3 10.2 L19.1 10.2 L19.1 7.1 L22.3 7.1 Z" />
+        <path d="M10.5 42 L10.5 38 L13.5 36.5 L16.75 27.25 L14.75 27.25 L14.75 24.75 L33.25 24.75 L33.25 27.25 L31.25 27.25 L34.5 36.5 L37.5 38 L37.5 42 Z" />
+        <path d="M15.75 24.75 C12.5 21.5 11.75 16 16.5 14.25 C19.5 13.1 22.25 14.25 24 16 C25.75 14.25 28.5 13.1 31.5 14.25 C36.25 16 35.5 21.5 32.25 24.75 Z" />
+      </g>
+      <g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9">
+        <line x1="24" y1="16.6" x2="24" y2="23.2" stroke-width="1.5" />
+        <line x1="16.4" y1="24.9" x2="31.6" y2="24.9" stroke-width="1.35" />
+        <line x1="13.2" y1="38.2" x2="34.8" y2="38.2" stroke-width="1.35" />
+      </g>
+    </symbol>
+  </svg>
+
+  <header>
+    <div>
+      <h1>Hidden Queen Bot vs Stockfish 19</h1>
+      <div id="subtitle" class="meta-note"></div>
+      <nav class="nav-links" aria-label="Other benchmark sets">
+        <a href="index.html">All Benchmarks</a>
+        <a href="v2-hard-vs-sf2150-viewer.html">v2 Hard (100)</a>
+        <a href="v2-check-sf2400-viewer.html">v2 SF 2400 (20)</a>
+        <a href="v2-vs-sf-full-d6-viewer.html">v2 Full NNUE d6 (6)</a>
+        <a href="hard-vs-sf1450-viewer.html">v1 Hard (100)</a>
+        <a href="medium-vs-sf1320-viewer.html">v1 Medium (100)</a>
+        <a href="easy-vs-sf1320-viewer.html">v1 Easy (100)</a>
+      </nav>
+    </div>
+    <div id="statsBar" class="stats-bar mono"></div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="filters" id="filterBar">
+        <button class="btn" data-filter="all" aria-pressed="true">All</button>
+        <button class="btn" data-filter="win" aria-pressed="false">Wins</button>
+        <button class="btn" data-filter="draw" aria-pressed="false">Draws</button>
+        <button class="btn" data-filter="loss" aria-pressed="false">Losses</button>
+      </div>
+      <input id="searchBox" class="search-input" type="search" placeholder="Filter by opening or #game…" />
+      <div id="countLine" class="count-line mono"></div>
+      <div id="gameList" class="game-list"></div>
+    </section>
+
+    <section>
+      <div class="player-bar">
+        <div class="player-left">
+          <span id="topPlayer" class="player-name">—</span>
+          <span id="topCaps" class="caps"></span>
+        </div>
+        <span id="topRole" class="mono"></span>
+      </div>
+      <div class="board-bezel"><div id="board" class="board"></div></div>
+      <div class="player-bar">
+        <div class="player-left">
+          <span id="bottomPlayer" class="player-name">—</span>
+          <span id="bottomCaps" class="caps"></span>
+        </div>
+        <span id="bottomRole" class="mono"></span>
+      </div>
+      <div class="ply-bar">
+        <input id="plySlider" type="range" min="0" max="0" value="0" aria-label="Move scrubber" />
+        <span id="plyReadout" class="mono meta-note" style="margin:0;min-width:56px;text-align:right">0/0</span>
+      </div>
+      <div class="nav-row">
+        <button class="btn" id="btnStart" title="Start (Up)">|&lt;</button>
+        <button class="btn" id="btnPrev" title="Prev (Left)">&lt; Prev</button>
+        <button class="btn" id="btnPlay" title="Autoplay (Space)">Autoplay</button>
+        <button class="btn" id="btnNext" title="Next (Right)">Next &gt;</button>
+        <button class="btn" id="btnEnd" title="End (Down)">&gt;|</button>
+        <button class="btn" id="btnFlip" title="Flip (F)">Flip</button>
+      </div>
+      <p class="meta-note">Keys: Left/Right step · Up/Down start/end · Space autoplay · F flip</p>
+    </section>
+
+    <section class="card">
+      <strong id="gameTitle">—</strong>
+      <div id="gameMeta" class="meta-note mono"></div>
+      <div id="movesScroll" class="moves-scroll"><table id="moveTable" class="mono"></table></div>
+      <textarea id="pgnBox" class="pgn-box mono" readonly></textarea>
+      <button class="btn" id="btnCopyPgn" style="margin-top:6px;width:100%">Copy PGN</button>
+    </section>
+  </main>
+
+  <script>
+    const DATA = {"summary":{"label":"v2-check-sf2400","botDepth":12,"botTimeLimitMs":1500,"sfElo":2400,"sfSkill":null,"sfDepth":null,"sfMovetimeMs":500,"totalGames":20,"wins":10,"draws":9,"losses":1,"score":14.5,"winRatePct":72.5,"eloDiff":168,"eloDiffLow":20,"eloDiffHigh":426,"estimatedElo":2568,"estimatedEloLow":2420,"estimatedEloHigh":2826,"capped":false,"avgBotDepth":8.46,"avgBotMs":1713,"elapsedSec":694.8,"completedAt":"2026-12-23T07:31:50.936Z"},"games":[{"game":1,"opening":"Italian Game","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":115,"avgBotDepth":8.13,"avgBotMs":1431,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","b1c3","h7h6","c3a4","c5b4","a2a3","b4e7","e1g1","a7a6","a4c3","d7d6","d2d4","c6d4","f3d4","e5d4","d1d4","e7f6","d4d5","d8e7","d5d3","f6c3","d3c3","g8f6","f1e1","c8e6","e4e5","d6e5","c3e5","e7d6","e5d6","c7d6","c4e6","f7e6","e1e6","e8d7","e6e2","a8c8","c1e3","c8c6","e3d4","h6h5","d4f6","g7f6","a1e1","c6c5","e2d2","h5h4","e1d1","d7c7","c2c3","c5b5","a3a4","b5b6","a4a5","b6b5","d2d6","b5a5","d6f6","h4h3","f6f7","c7b8","g2h3","a5b5","d1d2","h8h3","f2f4","h3h6","f4f5","h6b6","f5f6","b8c8","d2e2","b5g5","g1h1","c8b8","f7f8","b8a7","h2h3","g5g3","h1h2","g3g6","e2f2","b6d6","c3c4","d6b6","h3h4","a6a5","f6f7","b6f6","f2f6","g6f6","b2b3","b7b6","h4h5","f6h6","f8a8","a7a8","f7f8q","a8a7","f8h6","b6b5","c4b5","a5a4","h6a6","a7b8","b5b6","a4b3","a6a7","b8c8","a7c7"],"sanMoves":["e4","e5","Nf3","Nc6","Bc4","Bc5","Nc3","h6","Na4","Bb4","a3","Be7","O-O","a6","Nc3","d6","d4","Nxd4","Nxd4","exd4","Qxd4","Bf6","Qd5","Qe7","Qd3","Bxc3","Qxc3","Nf6","Re1","Be6","e5","dxe5","Qxe5","Qd6","Qxd6","cxd6","Bxe6","fxe6","Rxe6+","Kd7","Re2","Rac8","Be3","Rc6","Bd4","h5","Bxf6","gxf6","Rae1","Rc5","Rd2","h4","Red1","Kc7","c3","Rb5","a4","Rb6","a5","Rb5","Rxd6","Rxa5","Rxf6","h3","Rf7+","Kb8","gxh3","Rb5","Rd2","Rxh3","f4","Rh6","f5","Rhb6","f6","Kc8","Re2","Rg5+","Kh1","Kb8","Rf8+","Ka7","h3","Rg3","Kh2","Rg6","Rf2","Rd6","c4","Rb6","h4","a5","f7","Rbf6","Rxf6","Rxf6","b3","b6","h5","Rh6","Ra8+","Kxa8","f8=Q+","Ka7","Qxh6","b5","cxb5","a4","Qa6+","Kb8","b6","axb3","Qa7+","Kc8","Qc7#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"1\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"Italian Game\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Nc3 h6 5. Na4 Bb4 6. a3 Be7 7. O-O a6 8. Nc3 d6 9. d4 Nxd4 10. Nxd4 exd4 11. Qxd4 Bf6 12. Qd5 Qe7 13. Qd3 Bxc3 14. Qxc3 Nf6 15. Re1 Be6 16. e5 dxe5 17. Qxe5 Qd6 18. Qxd6 cxd6 19. Bxe6 fxe6 20. Rxe6+ Kd7 21. Re2 Rac8 22. Be3 Rc6 23. Bd4 h5 24. Bxf6 gxf6 25. Rae1 Rc5 26. Rd2 h4 27. Red1 Kc7 28. c3 Rb5 29. a4 Rb6 30. a5 Rb5 31. Rxd6 Rxa5 32. Rxf6 h3 33. Rf7+ Kb8 34. gxh3 Rb5 35. Rd2 Rxh3 36. f4 Rh6 37. f5 Rhb6 38. f6 Kc8 39. Re2 Rg5+ 40. Kh1 Kb8 41. Rf8+ Ka7 42. h3 Rg3 43. Kh2 Rg6 44. Rf2 Rd6 45. c4 Rb6 46. h4 a5 47. f7 Rbf6 48. Rxf6 Rxf6 49. b3 b6 50. h5 Rh6 51. Ra8+ Kxa8 52. f8=Q+ Ka7 53. Qxh6 b5 54. cxb5 a4 55. Qa6+ Kb8 56. b6 axb3 57. Qa7+ Kc8 58. Qc7# 1-0\n"},{"game":2,"opening":"Italian Game","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"draw","result":"1/2-1/2","termination":"ply-cap-draw","plies":200,"avgBotDepth":8.77,"avgBotMs":3429,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","b2b4","c5b6","d2d3","d7d6","a2a4","a7a6","b1d2","e8g8","a4a5","b6a7","e1g1","d8e7","c4b3","c8e6","f1e1","e6b3","d1b3","f6g4","e1e2","a8e8","b4b5","a6b5","h2h3","g4f2","e2f2","a7f2","g1f2","b5b4","c3b4","d6d5","e4d5","c6b4","d2e4","c7c5","d5c6","b7c6","c1e3","b4a6","a1b1","e8b8","e3b6","f8d8","b3c3","d8d5","c3c6","e7e6","c6e6","f7e6","b1a1","a6b4","f3d2","b4d3","f2g1","d3f4","b6e3","f4e2","g1h1","d5d3","e3c5","b8c8","a5a6","e2d4","a6a7","c8a8","h1h2","d4c6","d2c4","h7h6","a1a6","c6a7","c4d6","d3d1","a6a7","a8a7","c5a7","d1a1","a7f2","a1d1","f2a7","d1a1","a7c5","a1a4","c5f2","g8f8","f2g3","a4a5","g3f2","g7g5","e4c5","f8e7","c5e4","a5a4","e4c5","a4a1","d6e4","a1d1","h2g3","e7f7","f2e3","d1e1","g3f2","e1d1","f2e2","d1d5","e4d2","f7f6","d2f3","f6f5","g2g3","f5f6","g3g4","f6g6","e2f1","g6f7","f1e2","f7f6","c5e4","f6f7","e3c5","f7g6","c5d6","d5b5","e4d2","e5e4","d2e4","b5b2","e2f1","g6f7","d6c5","b2c2","c5f2","f7e7","f3d4","c2c4","e4g3","e7d6","f1g2","d6d5","d4e2","c4c2","f2d4","c2c7","d4f2","c7c8","g3h5","d5c4","e2g1","e6e5","h5f6","c8c6","f6e4","c6c7","f2b6","c7c6","b6d8","c4d5","e4g3","c6c8","d8e7","d5e6","e7b4","c8c4","b4a5","e5e4","g2f2","c4c5","a5b6","c5b5","b6d8","b5d5","d8c7","d5c5","c7d8","c5c8","d8b6","c8f8","f2g2","f8b8","b6f2","b8b4","g1e2","b4b2","f2d4","b2d2","d4g7","d2c2","g7h6","e6f6","g2f1","f6g6","h6f8","g6f7"],"sanMoves":["e4","e5","Nf3","Nc6","Bc4","Bc5","c3","Nf6","b4","Bb6","d3","d6","a4","a6","Nbd2","O-O","a5","Ba7","O-O","Qe7","Bb3","Be6","Re1","Bxb3","Qxb3","Ng4","Re2","Rae8","b5","axb5","h3","Nxf2","Rxf2","Bxf2+","Kxf2","b4","cxb4","d5","exd5","Nxb4","Ne4","c5","dxc6","bxc6","Be3","Na6","Rb1","Rb8","Bb6","Rfd8","Qc3","Rd5","Qxc6","Qe6","Qxe6","fxe6","Ra1","Nb4","Nfd2","Nxd3+","Kg1","Nf4","Be3","Ne2+","Kh1","Rd3","Bc5","Rc8","a6","Nd4","a7","Ra8","Kh2","Nc6","Nc4","h6","Ra6","Nxa7","Ncd6","Rd1","Rxa7","Rxa7","Bxa7","Ra1","Bf2","Rd1","Ba7","Ra1","Bc5","Ra4","Bf2","Kf8","Bg3","Ra5","Bf2","g5","Nc5","Ke7","Nce4","Ra4","Nc5","Ra1","Nde4","Rd1","Kg3","Kf7","Be3","Re1","Kf2","Rd1","Ke2","Rd5","Nd2","Kf6","Nf3","Kf5","g3","Kf6","g4","Kg6","Kf1","Kf7","Ke2","Kf6","Ne4+","Kf7","Bc5","Kg6","Bd6","Rb5","Ned2","e4","Nxe4","Rb2+","Kf1","Kf7","Bc5","Rc2","Bf2","Ke7","Nd4","Rc4","Ng3","Kd6","Kg2","Kd5","Nde2","Rc2","Bd4","Rc7","Bf2","Rc8","Nh5","Kc4","Ng1","e5","Nf6","Rc6","Ne4","Rc7","Bb6","Rc6","Bd8","Kd5","Ng3","Rc8","Be7","Ke6","Bb4","Rc4","Ba5","e4","Kf2","Rc5","Bb6","Rb5","Bd8","Rd5","Bc7","Rc5","Bd8","Rc8","Bb6","Rf8+","Kg2","Rb8","Bf2","Rb4","N1e2","Rb2","Bd4","Rd2","Bg7","Rc2","Bxh6","Kf6","Kf1","Kg6","Bf8","Kf7"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"2\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Italian Game\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. b4 Bb6 6. d3 d6 7. a4 a6 8. Nbd2 O-O 9. a5 Ba7 10. O-O Qe7 11. Bb3 Be6 12. Re1 Bxb3 13. Qxb3 Ng4 14. Re2 Rae8 15. b5 axb5 16. h3 Nxf2 17. Rxf2 Bxf2+ 18. Kxf2 b4 19. cxb4 d5 20. exd5 Nxb4 21. Ne4 c5 22. dxc6 bxc6 23. Be3 Na6 24. Rb1 Rb8 25. Bb6 Rfd8 26. Qc3 Rd5 27. Qxc6 Qe6 28. Qxe6 fxe6 29. Ra1 Nb4 30. Nfd2 Nxd3+ 31. Kg1 Nf4 32. Be3 Ne2+ 33. Kh1 Rd3 34. Bc5 Rc8 35. a6 Nd4 36. a7 Ra8 37. Kh2 Nc6 38. Nc4 h6 39. Ra6 Nxa7 40. Ncd6 Rd1 41. Rxa7 Rxa7 42. Bxa7 Ra1 43. Bf2 Rd1 44. Ba7 Ra1 45. Bc5 Ra4 46. Bf2 Kf8 47. Bg3 Ra5 48. Bf2 g5 49. Nc5 Ke7 50. Nce4 Ra4 51. Nc5 Ra1 52. Nde4 Rd1 53. Kg3 Kf7 54. Be3 Re1 55. Kf2 Rd1 56. Ke2 Rd5 57. Nd2 Kf6 58. Nf3 Kf5 59. g3 Kf6 60. g4 Kg6 61. Kf1 Kf7 62. Ke2 Kf6 63. Ne4+ Kf7 64. Bc5 Kg6 65. Bd6 Rb5 66. Ned2 e4 67. Nxe4 Rb2+ 68. Kf1 Kf7 69. Bc5 Rc2 70. Bf2 Ke7 71. Nd4 Rc4 72. Ng3 Kd6 73. Kg2 Kd5 74. Nde2 Rc2 75. Bd4 Rc7 76. Bf2 Rc8 77. Nh5 Kc4 78. Ng1 e5 79. Nf6 Rc6 80. Ne4 Rc7 81. Bb6 Rc6 82. Bd8 Kd5 83. Ng3 Rc8 84. Be7 Ke6 85. Bb4 Rc4 86. Ba5 e4 87. Kf2 Rc5 88. Bb6 Rb5 89. Bd8 Rd5 90. Bc7 Rc5 91. Bd8 Rc8 92. Bb6 Rf8+ 93. Kg2 Rb8 94. Bf2 Rb4 95. N1e2 Rb2 96. Bd4 Rd2 97. Bg7 Rc2 98. Bxh6 Kf6 99. Kf1 Kg6 100. Bf8 Kf7 *\n"},{"game":3,"opening":"Ruy Lopez (Morphy)","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":32,"avgBotDepth":7.85,"avgBotMs":1503,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5c6","b7c6","e1g1","d7d6","d2d4","e5d4","f3d4","c6c5","d4c6","d8h4","b1c3","c8d7","c6a5","g8f6","c3d5","a8a7","g2g3","h4h3","d5f4","h3h6","f4d5","h6h3","d5f4","h3h6","f4d5","h6h3"],"sanMoves":["e4","e5","Nf3","Nc6","Bb5","a6","Bxc6","bxc6","O-O","d6","d4","exd4","Nxd4","c5","Nc6","Qh4","Nc3","Bd7","Na5","Nf6","Nd5","Ra7","g3","Qh3","Nf4","Qh6","Nd5","Qh3","Nf4","Qh6","Nd5","Qh3"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"3\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Ruy Lopez (Morphy)\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 bxc6 5. O-O d6 6. d4 exd4 7. Nxd4 c5 8. Nc6 Qh4 9. Nc3 Bd7 10. Na5 Nf6 11. Nd5 Ra7 12. g3 Qh3 13. Nf4 Qh6 14. Nd5 Qh3 15. Nf4 Qh6 16. Nd5 Qh3 1/2-1/2\n"},{"game":4,"opening":"Ruy Lopez (Morphy)","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"win","result":"0-1","termination":"checkmate","plies":184,"avgBotDepth":8.65,"avgBotMs":3481,"uciMoves":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5c6","d7c6","b1c3","f8d6","d2d3","g8f6","c1e3","e8g8","h2h3","d8e7","e1g1","c8e6","f3h4","f6g4","h4f5","e6f5","e3d2","g4f2","f1f2","f5e6","d2e3","e7h4","d1d2","d6e7","g1h2","a8d8","a1f1","f8e8","f2f3","h4h5","d2f2","e7h4","f2d2","h4e7","d2e1","h5g6","c3e2","g6h5","b2b3","e7g5","e2g3","h5g6","e1b4","g5e3","f3e3","b7b6","b4a4","e6c8","e3f3","d8d4","b3b4","e8e7","a4b3","c8e6","g3f5","g6f5","f3f5","e6b3","a2b3","d4b4","h3h4","a6a5","f1a1","c6c5","g2g4","h7h6","h2h3","b4d4","h3g3","e7e8","g3h3","g7g6","f5f3","e8d8","a1f1","c5c4","b3c4","d4d7","h3g3","a5a4","f1a1","d8a8","a1a2","a4a3","f3f6","d7d8","f6f3","g8g7","f3f1","a8a5","g3f2","d8a8","f2e3","a5a4","c2c3","a8d8","f1b1","d8a8","e3d2","a8e8","b1d1","e8a8","d2c2","a4a5","c2b3","b6b5","c4c5","g6g5","h4g5","h6g5","d1e1","a8d8","e1d1","a5a4","d1d2","d8a8","d2f2","a8a6","f2c2","a6a8","c2e2","g7g6","e2f2","a8a6","f2c2","c7c6","c2d2","a6a8","d2d1","f7f6","d1f1","a8d8","b3c2","a4a7","f1a1","a7d7","a2a3","d7d3","a3a8","d3d2","c2c1","d8a8","a1a8","d2g2","a8a6","g2g4","c1c2","g4e4","c2b2","g5g4","b2b3","g4g3","a6a1","g3g2","c3c4","e4c4","a1b1","c4g4","b3c2","g2g1q","b1g1","g4g1","c2c3","g1c1","c3d3","b5b4","d3d2","c1c5","d2e3","b4b3","e3d3","b3b2","d3e3","b2b1q","e3f3","b1d3","f3g4","c5c4"],"sanMoves":["e4","e5","Nf3","Nc6","Bb5","a6","Bxc6","dxc6","Nc3","Bd6","d3","Nf6","Be3","O-O","h3","Qe7","O-O","Be6","Nh4","Ng4","Nf5","Bxf5","Bd2","Nxf2","Rxf2","Be6","Be3","Qh4","Qd2","Be7","Kh2","Rad8","Raf1","Rfe8","Rf3","Qh5","Qf2","Bh4","Qd2","Be7","Qe1","Qg6","Ne2","Qh5","b3","Bg5","Ng3","Qg6","Qb4","Bxe3","Rxe3","b6","Qa4","Bc8","Ref3","Rd4","b4","Re7","Qb3","Be6","Nf5","Qxf5","Rxf5","Bxb3","axb3","Rxb4","h4","a5","Ra1","c5","g4","h6","Kh3","Rd4","Kg3","Re8","Kh3","g6","Rf3","Red8","Raf1","c4","bxc4","R4d7","Kg3","a4","Ra1","Ra8","Ra2","a3","Rf6","Rdd8","Rf3","Kg7","Rf1","Ra5","Kf2","Rda8","Ke3","Ra4","c3","Rd8","Rb1","Rda8","Kd2","Re8","Rd1","Rea8","Kc2","R4a5","Kb3","b5","c5","g5","hxg5","hxg5","Re1","Rd8","Rd1","Ra4","Rdd2","Rda8","Rf2","R8a6","Rfc2","Ra8","Re2","Kg6","Rf2","R8a6","Rfc2","c6","Rd2","Ra8","Rd1","f6","Rf1","Rd8","Kc2","Ra7","Rfa1","Rad7","Rxa3","Rxd3","Ra8","Rd2+","Kc1","Rxa8","Rxa8","Rg2","Ra6","Rxg4","Kc2","Rxe4","Kb2","g4","Kb3","g3","Ra1","g2","c4","Rxc4","Rb1","Rg4","Kc2","g1=Q","Rxg1","Rxg1","Kc3","Rc1+","Kd3","b4","Kd2","Rxc5","Ke3","b3","Kd3","b2","Ke3","b1=Q","Kf3","Qd3+","Kg4","Rc4#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"4\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"0-1\"]\n[Opening \"Ruy Lopez (Morphy)\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. Nc3 Bd6 6. d3 Nf6 7. Be3 O-O 8. h3 Qe7 9. O-O Be6 10. Nh4 Ng4 11. Nf5 Bxf5 12. Bd2 Nxf2 13. Rxf2 Be6 14. Be3 Qh4 15. Qd2 Be7 16. Kh2 Rad8 17. Raf1 Rfe8 18. Rf3 Qh5 19. Qf2 Bh4 20. Qd2 Be7 21. Qe1 Qg6 22. Ne2 Qh5 23. b3 Bg5 24. Ng3 Qg6 25. Qb4 Bxe3 26. Rxe3 b6 27. Qa4 Bc8 28. Ref3 Rd4 29. b4 Re7 30. Qb3 Be6 31. Nf5 Qxf5 32. Rxf5 Bxb3 33. axb3 Rxb4 34. h4 a5 35. Ra1 c5 36. g4 h6 37. Kh3 Rd4 38. Kg3 Re8 39. Kh3 g6 40. Rf3 Red8 41. Raf1 c4 42. bxc4 R4d7 43. Kg3 a4 44. Ra1 Ra8 45. Ra2 a3 46. Rf6 Rdd8 47. Rf3 Kg7 48. Rf1 Ra5 49. Kf2 Rda8 50. Ke3 Ra4 51. c3 Rd8 52. Rb1 Rda8 53. Kd2 Re8 54. Rd1 Rea8 55. Kc2 R4a5 56. Kb3 b5 57. c5 g5 58. hxg5 hxg5 59. Re1 Rd8 60. Rd1 Ra4 61. Rdd2 Rda8 62. Rf2 R8a6 63. Rfc2 Ra8 64. Re2 Kg6 65. Rf2 R8a6 66. Rfc2 c6 67. Rd2 Ra8 68. Rd1 f6 69. Rf1 Rd8 70. Kc2 Ra7 71. Rfa1 Rad7 72. Rxa3 Rxd3 73. Ra8 Rd2+ 74. Kc1 Rxa8 75. Rxa8 Rg2 76. Ra6 Rxg4 77. Kc2 Rxe4 78. Kb2 g4 79. Kb3 g3 80. Ra1 g2 81. c4 Rxc4 82. Rb1 Rg4 83. Kc2 g1=Q 84. Rxg1 Rxg1 85. Kc3 Rc1+ 86. Kd3 b4 87. Kd2 Rxc5 88. Ke3 b3 89. Kd3 b2 90. Ke3 b1=Q 91. Kf3 Qd3+ 92. Kg4 Rc4# 0-1\n"},{"game":5,"opening":"Sicilian Open","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":101,"avgBotDepth":6.6,"avgBotMs":1445,"uciMoves":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g7g6","f1b5","c8d7","e1g1","g8f6","b1c3","f8g7","c1g5","a7a6","g5f6","g7f6","b5d7","e8d7","c3d5","f6g7","c2c3","e7e6","d1b3","a8a7","d5b6","d7e8","a1d1","e8e7","b6c4","b7b5","c4e3","a7c7","a2a4","b5a4","b3a4","d8c8","f1e1","h8d8","a4a5","b8d7","a5a4","d7e5","d1d2","e5d7","d2d1","e7f8","d4f3","c7c6","f3d4","g7d4","a4d4","f7f6","e3g4","f8g7","d4e3","g7f7","e3h6","d8h8","h2h3","a6a5","e1e2","c8b8","e2c2","b8d8","c2d2","d8f8","h6f4","g6g5","f4g3","f8b8","h3h4","h7h6","e4e5","f6f5","g3f3","c6b6","d2d6","b6d6","d1d6","b8c8","f3d1","f7e7","d6e6","e7d8","g4h6","c8c4","h6f7","d8c8","f7d6","c8b8","d6c4","b8c7","e6e7","h8d8","d1d6","c7b7","d6b6","b7c8","c4d6"],"sanMoves":["e4","c5","Nf3","d6","d4","cxd4","Nxd4","g6","Bb5+","Bd7","O-O","Nf6","Nc3","Bg7","Bg5","a6","Bxf6","Bxf6","Bxd7+","Kxd7","Nd5","Bg7","c3","e6","Qb3","Ra7","Nb6+","Ke8","Rad1","Ke7","Nc4","b5","Ne3","Rc7","a4","bxa4","Qxa4","Qc8","Rfe1","Rd8","Qa5","Nd7","Qa4","Ne5","Rd2","Nd7","Rdd1","Kf8","Nf3","Rc6","Nd4","Bxd4","Qxd4","f6","Ng4","Kg7","Qe3","Kf7","Qh6","Rh8","h3","a5","Re2","Qb8","Rc2","Qd8","Rcd2","Qf8","Qf4","g5","Qg3","Qb8","h4","h6","e5","f5","Qf3","Rb6","Rxd6","Rxd6","Rxd6","Qc8","Qd1","Ke7","Rxe6+","Kd8","Nxh6","Qc4","Nf7+","Kc8","Nd6+","Kb8","Nxc4","Kc7","Re7","Rd8","Qd6+","Kb7","Qb6+","Kc8","Nd6#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"5\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"Sicilian Open\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 g6 5. Bb5+ Bd7 6. O-O Nf6 7. Nc3 Bg7 8. Bg5 a6 9. Bxf6 Bxf6 10. Bxd7+ Kxd7 11. Nd5 Bg7 12. c3 e6 13. Qb3 Ra7 14. Nb6+ Ke8 15. Rad1 Ke7 16. Nc4 b5 17. Ne3 Rc7 18. a4 bxa4 19. Qxa4 Qc8 20. Rfe1 Rd8 21. Qa5 Nd7 22. Qa4 Ne5 23. Rd2 Nd7 24. Rdd1 Kf8 25. Nf3 Rc6 26. Nd4 Bxd4 27. Qxd4 f6 28. Ng4 Kg7 29. Qe3 Kf7 30. Qh6 Rh8 31. h3 a5 32. Re2 Qb8 33. Rc2 Qd8 34. Rcd2 Qf8 35. Qf4 g5 36. Qg3 Qb8 37. h4 h6 38. e5 f5 39. Qf3 Rb6 40. Rxd6 Rxd6 41. Rxd6 Qc8 42. Qd1 Ke7 43. Rxe6+ Kd8 44. Nxh6 Qc4 45. Nf7+ Kc8 46. Nd6+ Kb8 47. Nxc4 Kc7 48. Re7 Rd8 49. Qd6+ Kb7 50. Qb6+ Kc8 51. Nd6# 1-0\n"},{"game":6,"opening":"Sicilian Open","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"win","result":"0-1","termination":"checkmate","plies":142,"avgBotDepth":7.91,"avgBotMs":4145,"uciMoves":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f1b5","c8d7","b5e2","b8c6","f3d4","g8f6","b1c3","c6d4","d1d4","e7e5","d4d3","f8e7","a2a4","e8g8","e1g1","a8c8","h2h3","d7e6","f1d1","a7a6","e2f3","e6c4","d3d2","d8c7","g1h1","h7h6","d2e3","f8e8","f3e2","c7a5","e2c4","c8c4","c1d2","a5c7","f2f3","c4d4","c3e2","d4c4","e2c3","e8d8","e3e2","d6d5","c3d5","f6d5","e4d5","c4c2","e2e4","c7c4","b2b3","c4b3","d2a5","d8d7","e4e5","c2c5","a5d8","e7f8","e5e8","c5d5","e8d7","d5d7","d1d7","b3b2","a1f1","b2b3","f1c1","b7b6","c1a1","b3e3","d7d5","f8c5","a4a5","b6b5","d8c7","b5b4","c7b6","c5b6","a5b6","e3b6","d5d2","a6a5","d2d5","b4b3","d5a5","b3b2","a5a8","g8h7","a1b1","b6c6","a8d8","c6c2","d8d1","h6h5","f3f4","h7g6","d1e1","h5h4","b1d1","g6f5","h1g1","f5f4","g1h1","f4g3","e1e3","g3f2","e3f3","f2e2","d1f1","b2b1q","f3f2","e2e3","f2f7","b1b2","f1g1","c2d2","f7f1","b2c2","h1h2","c2c4","h2h1","e3e2","f1f8","c4e4","g1a1","d2d5","a1g1","d5d7","h1h2","d7d6","g2g3","d6f8","g1f1","h4g3","h2g3","f8b8","f1f4","b8f4"],"sanMoves":["e4","c5","Nf3","d6","d4","cxd4","Bb5+","Bd7","Be2","Nc6","Nxd4","Nf6","Nc3","Nxd4","Qxd4","e5","Qd3","Be7","a4","O-O","O-O","Rc8","h3","Be6","Rd1","a6","Bf3","Bc4","Qd2","Qc7","Kh1","h6","Qe3","Rfe8","Be2","Qa5","Bxc4","Rxc4","Bd2","Qc7","f3","Rd4","Ne2","Rc4","Nc3","Rd8","Qe2","d5","Nxd5","Nxd5","exd5","Rxc2","Qe4","Qc4","b3","Qxb3","Ba5","Rd7","Qxe5","Rc5","Bd8","Bf8","Qe8","Rcxd5","Qxd7","Rxd7","Rxd7","Qb2","Rf1","Qb3","Rc1","b6","Ra1","Qe3","Rd5","Bc5","a5","b5","Bc7","b4","Bb6","Bxb6","axb6","Qxb6","Rd2","a5","Rd5","b3","Rdxa5","b2","Ra8+","Kh7","Rb1","Qc6","Rd8","Qc2","Rdd1","h5","f4","Kg6","Re1","h4","Rbd1","Kf5","Kg1","Kxf4","Kh1","Kg3","Re3+","Kf2","Rf3+","Ke2","Rdf1","b1=Q","Rf2+","Ke3","Rxf7","Qbb2","Rg1","Qd2","Rff1","Qbc2","Kh2","Qc4","Kh1","Ke2","Rf8","Qe4","Ra1","Qdd5","Rg1","Qd7","Kh2","Qd6+","g3","Qxf8","Rf1","hxg3+","Kxg3","Qb8+","Rf4","Qbxf4#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"6\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"0-1\"]\n[Opening \"Sicilian Open\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Bb5+ Bd7 5. Be2 Nc6 6. Nxd4 Nf6 7. Nc3 Nxd4 8. Qxd4 e5 9. Qd3 Be7 10. a4 O-O 11. O-O Rc8 12. h3 Be6 13. Rd1 a6 14. Bf3 Bc4 15. Qd2 Qc7 16. Kh1 h6 17. Qe3 Rfe8 18. Be2 Qa5 19. Bxc4 Rxc4 20. Bd2 Qc7 21. f3 Rd4 22. Ne2 Rc4 23. Nc3 Rd8 24. Qe2 d5 25. Nxd5 Nxd5 26. exd5 Rxc2 27. Qe4 Qc4 28. b3 Qxb3 29. Ba5 Rd7 30. Qxe5 Rc5 31. Bd8 Bf8 32. Qe8 Rcxd5 33. Qxd7 Rxd7 34. Rxd7 Qb2 35. Rf1 Qb3 36. Rc1 b6 37. Ra1 Qe3 38. Rd5 Bc5 39. a5 b5 40. Bc7 b4 41. Bb6 Bxb6 42. axb6 Qxb6 43. Rd2 a5 44. Rd5 b3 45. Rdxa5 b2 46. Ra8+ Kh7 47. Rb1 Qc6 48. Rd8 Qc2 49. Rdd1 h5 50. f4 Kg6 51. Re1 h4 52. Rbd1 Kf5 53. Kg1 Kxf4 54. Kh1 Kg3 55. Re3+ Kf2 56. Rf3+ Ke2 57. Rdf1 b1=Q 58. Rf2+ Ke3 59. Rxf7 Qbb2 60. Rg1 Qd2 61. Rff1 Qbc2 62. Kh2 Qc4 63. Kh1 Ke2 64. Rf8 Qe4 65. Ra1 Qdd5 66. Rg1 Qd7 67. Kh2 Qd6+ 68. g3 Qxf8 69. Rf1 hxg3+ 70. Kxg3 Qb8+ 71. Rf4 Qbxf4# 0-1\n"},{"game":7,"opening":"Sicilian Classical","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":64,"avgBotDepth":7.83,"avgBotMs":1505,"uciMoves":["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g7g6","b1c3","g8f6","f1c4","h7h5","e1g1","d7d6","d4c6","b7c6","e4e5","f6g4","e5d6","d8d6","d1d6","e7d6","f1e1","e8d7","c4f7","d7c7","f7g6","c8d7","c1f4","f8g7","f4d6","c7d6","a1d1","d6c7","e1e7","g7c3","d1d7","c7b6","b2c3","a7a5","h2h3","g4f6","d7d6","f6d5","e7e6","d5c7","d6c6","b6b7","e6d6","a8c8","c6b6","b7a7","b6c6","a7b8","g6e4","c7e8","c6b6","b8c7","b6c6","c7b8","c6b6","b8c7","b6c6","c7b8"],"sanMoves":["e4","c5","Nf3","Nc6","d4","cxd4","Nxd4","g6","Nc3","Nf6","Bc4","h5","O-O","d6","Nxc6","bxc6","e5","Ng4","exd6","Qxd6","Qxd6","exd6","Re1+","Kd7","Bxf7","Kc7","Bxg6","Bd7","Bf4","Bg7","Bxd6+","Kxd6","Rad1+","Kc7","Re7","Bxc3","Rdxd7+","Kb6","bxc3","a5","h3","Nf6","Rd6","Nd5","Ree6","Nc7","Rxc6+","Kb7","Red6","Rac8","Rb6+","Ka7","Rbc6","Kb8","Be4","Ne8","Rb6+","Kc7","Rbc6+","Kb8","Rb6+","Kc7","Rbc6+","Kb8"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"7\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Sicilian Classical\"]\n\n1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 g6 5. Nc3 Nf6 6. Bc4 h5 7. O-O d6 8. Nxc6 bxc6 9. e5 Ng4 10. exd6 Qxd6 11. Qxd6 exd6 12. Re1+ Kd7 13. Bxf7 Kc7 14. Bxg6 Bd7 15. Bf4 Bg7 16. Bxd6+ Kxd6 17. Rad1+ Kc7 18. Re7 Bxc3 19. Rdxd7+ Kb6 20. bxc3 a5 21. h3 Nf6 22. Rd6 Nd5 23. Ree6 Nc7 24. Rxc6+ Kb7 25. Red6 Rac8 26. Rb6+ Ka7 27. Rbc6 Kb8 28. Be4 Ne8 29. Rb6+ Kc7 30. Rbc6+ Kb8 31. Rb6+ Kc7 32. Rbc6+ Kb8 1/2-1/2\n"},{"game":8,"opening":"Sicilian Classical","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"win","result":"0-1","termination":"checkmate","plies":60,"avgBotDepth":7.41,"avgBotMs":1448,"uciMoves":["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f1d3","e7e5","c2c3","g8f6","c1g5","f8d6","h2h3","h7h6","g5d2","e8g8","c3d4","e5d4","d3c2","f8e8","e1g1","f6e4","d2c1","d6c5","c2e4","e8e4","b1d2","e4e8","d2b3","b7b6","f1e1","e8e1","d1e1","d7d6","b3d4","c6d4","f3d4","c5d4","e1e4","d8f6","e4e8","g8h7","c1e3","c8b7","e8a4","f6g6","g2g4","g6e4","g1f1","e4d3","f1g1","d4e3","a4a3","d3e4","g1f1","e4h1","f1e2","h1f3","e2f1","f3f2"],"sanMoves":["e4","c5","Nf3","Nc6","d4","cxd4","Bd3","e5","c3","Nf6","Bg5","Bd6","h3","h6","Bd2","O-O","cxd4","exd4","Bc2","Re8","O-O","Nxe4","Bc1","Bc5","Bxe4","Rxe4","Nbd2","Re8","Nb3","b6","Re1","Rxe1+","Qxe1","d6","Nbxd4","Nxd4","Nxd4","Bxd4","Qe4","Qf6","Qe8+","Kh7","Be3","Bb7","Qa4","Qg6","g4","Qe4","Kf1","Qd3+","Kg1","Bxe3","Qa3","Qe4","Kf1","Qh1+","Ke2","Qf3+","Kf1","Qxf2#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"8\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"0-1\"]\n[Opening \"Sicilian Classical\"]\n\n1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Bd3 e5 5. c3 Nf6 6. Bg5 Bd6 7. h3 h6 8. Bd2 O-O 9. cxd4 exd4 10. Bc2 Re8 11. O-O Nxe4 12. Bc1 Bc5 13. Bxe4 Rxe4 14. Nbd2 Re8 15. Nb3 b6 16. Re1 Rxe1+ 17. Qxe1 d6 18. Nbxd4 Nxd4 19. Nxd4 Bxd4 20. Qe4 Qf6 21. Qe8+ Kh7 22. Be3 Bb7 23. Qa4 Qg6 24. g4 Qe4 25. Kf1 Qd3+ 26. Kg1 Bxe3 27. Qa3 Qe4 28. Kf1 Qh1+ 29. Ke2 Qf3+ 30. Kf1 Qxf2# 0-1\n"},{"game":9,"opening":"French Defense","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":123,"avgBotDepth":8.05,"avgBotMs":1374,"uciMoves":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","c1g5","d5e4","c3e4","f8e7","e4f6","g7f6","g5f4","c7c5","d4c5","d8d1","a1d1","e7c5","g1f3","e6e5","f1b5","b8c6","b5c6","e8e7","f4e5","f6e5","c6e4","f7f5","e4d5","c5d6","f3g5","d6b8","e1g1","a7a5","f1e1","e7f6","h2h4","h7h6","g5f3","h8e8","c2c4","a5a4","c4c5","b8c7","c5c6","a8a7","d1c1","b7b6","f3d4","a7a5","d5f3","e8e7","d4c2","a5b5","c2e3","c8e6","c1c2","b5b4","f3d5","b4d4","d5e6","f6e6","h4h5","e7g7","e3c4","d4d5","c4e3","d5d4","e3c4","e5e4","c4a3","d4d5","b2b3","d5d3","a3b5","a4b3","a2b3","e6e5","b3b4","e5f6","c2a2","d3d5","b5c7","g7c7","e1c1","f5f4","a2a8","b6b5","a8f8","f6e5","f8e8","e5f5","e8b8","e4e3","f2e3","f4e3","b8b7","c7c6","c1c6","f5e4","b7e7","e4d4","c6h6","d5e5","h6d6","d4e4","d6e6","e5e6","e7e6","e4d4","h5h6","d4d5","e6e3","d5c4","h6h7","c4d4","g1f2","d4c4","h7h8q","c4b4","h8d4","b4a5","e3a3"],"sanMoves":["e4","e6","d4","d5","Nc3","Nf6","Bg5","dxe4","Nxe4","Be7","Nxf6+","gxf6","Bf4","c5","dxc5","Qxd1+","Rxd1","Bxc5","Nf3","e5","Bb5+","Nc6","Bxc6+","Ke7","Bxe5","fxe5","Be4","f5","Bd5","Bd6","Ng5","Bb8","O-O","a5","Rfe1","Kf6","h4","h6","Nf3","Re8","c4","a4","c5","Bc7","c6","Ra7","Rc1","b6","Nd4","Ra5","Bf3","Re7","Nc2","Rb5","Ne3","Be6","Rc2","Rb4","Bd5","Rd4","Bxe6","Kxe6","h5","Rg7","Nc4","Rd5","Ne3","Rd4","Nc4","e4","Na3","Rd5","b3","Rd3","Nb5","axb3","axb3","Ke5","b4","Kf6","Ra2","Rd5","Nxc7","Rxc7","Rc1","f4","Ra8","b5","Rf8+","Ke5","Re8+","Kf5","Rb8","e3","fxe3","fxe3","Rb7","Rxc6","Rxc6","Ke4","Re7+","Kd4","Rxh6","Re5","Rd6+","Ke4","Rde6","Rxe6","Rxe6+","Kd4","h6","Kd5","Rxe3","Kc4","h7","Kd4","Kf2","Kc4","h8=Q","Kxb4","Qd4+","Ka5","Ra3#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"9\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"French Defense\"]\n\n1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. Bg5 dxe4 5. Nxe4 Be7 6. Nxf6+ gxf6 7. Bf4 c5 8. dxc5 Qxd1+ 9. Rxd1 Bxc5 10. Nf3 e5 11. Bb5+ Nc6 12. Bxc6+ Ke7 13. Bxe5 fxe5 14. Be4 f5 15. Bd5 Bd6 16. Ng5 Bb8 17. O-O a5 18. Rfe1 Kf6 19. h4 h6 20. Nf3 Re8 21. c4 a4 22. c5 Bc7 23. c6 Ra7 24. Rc1 b6 25. Nd4 Ra5 26. Bf3 Re7 27. Nc2 Rb5 28. Ne3 Be6 29. Rc2 Rb4 30. Bd5 Rd4 31. Bxe6 Kxe6 32. h5 Rg7 33. Nc4 Rd5 34. Ne3 Rd4 35. Nc4 e4 36. Na3 Rd5 37. b3 Rd3 38. Nb5 axb3 39. axb3 Ke5 40. b4 Kf6 41. Ra2 Rd5 42. Nxc7 Rxc7 43. Rc1 f4 44. Ra8 b5 45. Rf8+ Ke5 46. Re8+ Kf5 47. Rb8 e3 48. fxe3 fxe3 49. Rb7 Rxc6 50. Rxc6 Ke4 51. Re7+ Kd4 52. Rxh6 Re5 53. Rd6+ Ke4 54. Rde6 Rxe6 55. Rxe6+ Kd4 56. h6 Kd5 57. Rxe3 Kc4 58. h7 Kd4 59. Kf2 Kc4 60. h8=Q Kxb4 61. Qd4+ Ka5 62. Ra3# 1-0\n"},{"game":10,"opening":"French Defense","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":85,"avgBotDepth":8.59,"avgBotMs":1499,"uciMoves":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4d5","f8b4","c1g5","e6d5","d1f3","b8c6","g5f6","d8f6","f3f6","g7f6","g2g3","c8g4","f2f3","g4f5","g1e2","f5c2","a2a3","b4c3","b2c3","c2f5","e1f2","e8c8","h2h4","h8e8","a1c1","c6a5","g3g4","f5d7","e2f4","f6f5","f4d5","f5g4","f1g2","d7b5","a3a4","e8e2","f2g3","b5c6","d5b4","e2g2","g3g2","c6f3","g2g3","a5b3","b4d3","b3c1","h1c1","f7f5","c1e1","f3e4","d3c5","e4d5","e1e7","b7b6","c5e6","d8d7","e7e8","c8b7","h4h5","d5b3","e6d8","b7a6","d8c6","d7d6","c6e5","a6b7","e8f8","b3c2","e5f7","d6d7","f7d8","b7a6","d8c6","a6b7","c6d8","b7a6","d8c6","a6b7","c6d8"],"sanMoves":["e4","e6","d4","d5","Nc3","Nf6","exd5","Bb4","Bg5","exd5","Qf3","Nc6","Bxf6","Qxf6","Qxf6","gxf6","g3","Bg4","f3","Bf5","Ne2","Bxc2","a3","Bxc3+","bxc3","Bf5","Kf2","O-O-O","h4","Rhe8","Rc1","Na5","g4","Bd7","Nf4","f5","Nxd5","fxg4","Bg2","Bb5","a4","Re2+","Kg3","Bc6","Nb4","Rxg2+","Kxg2","Bxf3+","Kg3","Nb3","Nd3","Nxc1","Rxc1","f5","Re1","Be4","Nc5","Bd5","Re7","b6","Ne6","Rd7","Re8+","Kb7","h5","Bb3","Nd8+","Ka6","Nc6","Rd6","Ne5","Kb7","Rf8","Bc2","Nf7","Rd7","Nd8+","Ka6","Nc6","Kb7","Nd8+","Ka6","Nc6","Kb7","Nd8+"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"10\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"French Defense\"]\n\n1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. exd5 Bb4 5. Bg5 exd5 6. Qf3 Nc6 7. Bxf6 Qxf6 8. Qxf6 gxf6 9. g3 Bg4 10. f3 Bf5 11. Ne2 Bxc2 12. a3 Bxc3+ 13. bxc3 Bf5 14. Kf2 O-O-O 15. h4 Rhe8 16. Rc1 Na5 17. g4 Bd7 18. Nf4 f5 19. Nxd5 fxg4 20. Bg2 Bb5 21. a4 Re2+ 22. Kg3 Bc6 23. Nb4 Rxg2+ 24. Kxg2 Bxf3+ 25. Kg3 Nb3 26. Nd3 Nxc1 27. Rxc1 f5 28. Re1 Be4 29. Nc5 Bd5 30. Re7 b6 31. Ne6 Rd7 32. Re8+ Kb7 33. h5 Bb3 34. Nd8+ Ka6 35. Nc6 Rd6 36. Ne5 Kb7 37. Rf8 Bc2 38. Nf7 Rd7 39. Nd8+ Ka6 40. Nc6 Kb7 41. Nd8+ Ka6 42. Nc6 Kb7 43. Nd8+ 1/2-1/2\n"},{"game":11,"opening":"Caro-Kann Classical","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":77,"avgBotDepth":8.14,"avgBotMs":1411,"uciMoves":["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","b8d7","g3f5","d8a5","c2c3","a5f5","f1d3","f5a5","g1f3","e7e6","c1f4","a8c8","b2b4","a5h5","e1g1","g8e7","f3e5","h5d1","a1d1","e7d5","f4d2","c8c7","g2g3","d7e5","d4e5","f8e7","a2a3","d5b6","f1e1","c7d7","d2e3","e8g8","e3b6","g7g6","b6d4","g8g7","d3e2","f8h8","d4e3","h8d8","d1d7","d8d7","e3a7","g6g5","a7d4","g7g6","e1d1","d7d8","a3a4","h7h6","a4a5","c6c5","b4c5","e7c5","d4c5","d8c8","c5b4","c8c6","d1d7","b7b5","e2b5","g6f5","d7f7","f5e4","b5c6","e4e5","f2f4","g5f4","g3f4"],"sanMoves":["e4","c6","d4","d5","Nc3","dxe4","Nxe4","Bf5","Ng3","Nd7","Nxf5","Qa5+","c3","Qxf5","Bd3","Qa5","Nf3","e6","Bf4","Rc8","b4","Qh5","O-O","Ne7","Ne5","Qxd1","Raxd1","Nd5","Bd2","Rc7","g3","Nxe5","dxe5","Be7","a3","Nb6","Rfe1","Rd7","Be3","O-O","Bxb6","g6","Bd4","Kg7","Be2","Rh8","Be3","Rhd8","Rxd7","Rxd7","Bxa7","g5","Bd4","Kg6","Rd1","Rd8","a4","h6","a5","c5","bxc5","Bxc5","Bxc5","Rc8","Bb4","Rc6","Rd7","b5","Bxb5","Kf5","Rxf7+","Ke4","Bxc6+","Kxe5","f4+","gxf4","gxf4#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"11\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"Caro-Kann Classical\"]\n\n1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5 5. Ng3 Nd7 6. Nxf5 Qa5+ 7. c3 Qxf5 8. Bd3 Qa5 9. Nf3 e6 10. Bf4 Rc8 11. b4 Qh5 12. O-O Ne7 13. Ne5 Qxd1 14. Raxd1 Nd5 15. Bd2 Rc7 16. g3 Nxe5 17. dxe5 Be7 18. a3 Nb6 19. Rfe1 Rd7 20. Be3 O-O 21. Bxb6 g6 22. Bd4 Kg7 23. Be2 Rh8 24. Be3 Rhd8 25. Rxd7 Rxd7 26. Bxa7 g5 27. Bd4 Kg6 28. Rd1 Rd8 29. a4 h6 30. a5 c5 31. bxc5 Bxc5 32. Bxc5 Rc8 33. Bb4 Rc6 34. Rd7 b5 35. Bxb5 Kf5 36. Rxf7+ Ke4 37. Bxc6+ Kxe5 38. f4+ gxf4 39. gxf4# 1-0\n"},{"game":12,"opening":"Caro-Kann Classical","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":164,"avgBotDepth":9.92,"avgBotMs":1324,"uciMoves":["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","g8f6","e4f6","e7f6","c2c3","f8d6","f1d3","e8g8","g1f3","f8e8","c1e3","d6f4","d1d2","f4e3","f2e3","c8e6","a2a3","b8d7","e3e4","d8e7","a3a4","a8d8","h2h3","e6d5","e1g1","d5e4","f1e1","d7c5","d3c4","e7c7","d2e2","c5d7","f3d2","f6f5","e2f1","d7f6","d2e4","f5e4","f1f5","e4e3","f5d3","c7g3","e1f1","g3h4","a1e1","h4g3","d3f5","h7h6","f5f3","g3g5","f3f5","c6c5","f5g5","h6g5","d4c5","d8d2","b2b4","e3e2","f1f6","g7f6","g1f2","d2c2","e1e2","e8e2","c4e2","c2c3","e2f3","a7a5","f3b7","a5b4","a4a5","c3c5","a5a6","c5a5","f2e3","b4b3","e3d2","a5a2","d2c3","b3b2","c3c2","g8f8","c2b1","a2a4","b7c8","a4b4","c8d7","b4b6","d7c8","b6b4","c8b7","b4a4","b1b2","f8e7","g2g4","a4a5","b2b3","e7e6","b3b4","a5a1","b4c4","f6f5","c4c5","f5g4","h3g4","f7f5","g4f5","e6f5","b7c8","f5f4","c5b5","g5g4","c8g4","f4g4","b5b6","g4f3","b6b7","a1b1","b7c6","b1c1","c6b6","c1b1","b6a5","b1a1","a5b6","a1b1","b6c7","b1c1","c7b7","c1b1","b7a8","b1e1","a8a7","e1g1","a7a8","f3f2","a8b7","g1b1","b7c6","b1c1","c6b5","c1a1","b5b6","a1b1","b6a7","b1e1","a7a8","f2f3","a8a7","e1g1","a7b6","g1g6","b6a7","g6e6","a7b7","e6e7","b7a8","e7e1"],"sanMoves":["e4","c6","d4","d5","Nc3","dxe4","Nxe4","Nf6","Nxf6+","exf6","c3","Bd6","Bd3","O-O","Nf3","Re8+","Be3","Bf4","Qd2","Bxe3","fxe3","Be6","a3","Nd7","e4","Qe7","a4","Rad8","h3","Bd5","O-O","Bxe4","Rfe1","Nc5","Bc4","Qc7","Qe2","Nd7","Nd2","f5","Qf1","Nf6","Nxe4","fxe4","Qf5","e3","Qd3","Qg3","Rf1","Qh4","Rae1","Qg3","Qf5","h6","Qf3","Qg5","Qf5","c5","Qxg5","hxg5","dxc5","Rd2","b4","e2","Rxf6","gxf6","Kf2","Rc2","Rxe2","Rexe2+","Bxe2","Rxc3","Bf3","a5","Bxb7","axb4","a5","Rxc5","a6","Ra5","Ke3","b3","Kd2","Ra2+","Kc3","b2","Kc2","Kf8","Kb1","Ra4","Bc8","Rb4","Bd7","Rb6","Bc8","Rb4","Bb7","Ra4","Kxb2","Ke7","g4","Ra5","Kb3","Ke6","Kb4","Ra1","Kc4","f5","Kc5","fxg4","hxg4","f5","gxf5+","Kxf5","Bc8+","Kf4","Kb5","g4","Bxg4","Kxg4","Kb6","Kf3","Kb7","Rb1+","Kc6","Rc1+","Kb6","Rb1+","Ka5","Ra1+","Kb6","Rb1+","Kc7","Rc1+","Kb7","Rb1+","Ka8","Re1","Ka7","Rg1","Ka8","Kf2","Kb7","Rb1+","Kc6","Rc1+","Kb5","Ra1","Kb6","Rb1+","Ka7","Re1","Ka8","Kf3","Ka7","Rg1","Kb6","Rg6+","Ka7","Re6","Kb7","Re7+","Ka8","Re1"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"12\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Caro-Kann Classical\"]\n\n1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Nxf6+ exf6 6. c3 Bd6 7. Bd3 O-O 8. Nf3 Re8+ 9. Be3 Bf4 10. Qd2 Bxe3 11. fxe3 Be6 12. a3 Nd7 13. e4 Qe7 14. a4 Rad8 15. h3 Bd5 16. O-O Bxe4 17. Rfe1 Nc5 18. Bc4 Qc7 19. Qe2 Nd7 20. Nd2 f5 21. Qf1 Nf6 22. Nxe4 fxe4 23. Qf5 e3 24. Qd3 Qg3 25. Rf1 Qh4 26. Rae1 Qg3 27. Qf5 h6 28. Qf3 Qg5 29. Qf5 c5 30. Qxg5 hxg5 31. dxc5 Rd2 32. b4 e2 33. Rxf6 gxf6 34. Kf2 Rc2 35. Rxe2 Rexe2+ 36. Bxe2 Rxc3 37. Bf3 a5 38. Bxb7 axb4 39. a5 Rxc5 40. a6 Ra5 41. Ke3 b3 42. Kd2 Ra2+ 43. Kc3 b2 44. Kc2 Kf8 45. Kb1 Ra4 46. Bc8 Rb4 47. Bd7 Rb6 48. Bc8 Rb4 49. Bb7 Ra4 50. Kxb2 Ke7 51. g4 Ra5 52. Kb3 Ke6 53. Kb4 Ra1 54. Kc4 f5 55. Kc5 fxg4 56. hxg4 f5 57. gxf5+ Kxf5 58. Bc8+ Kf4 59. Kb5 g4 60. Bxg4 Kxg4 61. Kb6 Kf3 62. Kb7 Rb1+ 63. Kc6 Rc1+ 64. Kb6 Rb1+ 65. Ka5 Ra1+ 66. Kb6 Rb1+ 67. Kc7 Rc1+ 68. Kb7 Rb1+ 69. Ka8 Re1 70. Ka7 Rg1 71. Ka8 Kf2 72. Kb7 Rb1+ 73. Kc6 Rc1+ 74. Kb5 Ra1 75. Kb6 Rb1+ 76. Ka7 Re1 77. Ka8 Kf3 78. Ka7 Rg1 79. Kb6 Rg6+ 80. Ka7 Re6 81. Kb7 Re7+ 82. Ka8 Re1 1/2-1/2\n"},{"game":13,"opening":"Queens Gambit Declined","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":93,"avgBotDepth":7.61,"avgBotMs":1410,"uciMoves":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","b8d7","c4d5","e6d5","g1f3","c7c6","e2e3","a7a6","f1d3","a6a5","e1g1","d7b6","d1b3","a5a4","g5f6","a4b3","f6d8","e8d8","a2b3","a8a1","f1a1","g7g6","e3e4","f7f6","e4e5","f6e5","f3e5","c8e6","a1e1","f8g7","e5g6","h7g6","e1e6","g6g5","c3e2","h8h4","d3f5","h4h6","e6e3","b6a8","e3g3","g7f6","f2f4","h6h5","f4g5","h5g5","g3f3","a8c7","h2h4","g5g8","h4h5","d8e7","h5h6","g8a8","h6h7","f6h8","g1f2","c7b5","f3d3","a8a2","d3d2","a2a1","g2g4","e7f6","e2f4","f6f7","f2e3","h8f6","g4g5","f6g7","g5g6","f7e7","f4h5","e7f8","f5b1","a1b1","d2f2","f8e7","h5g7","e7d6","h7h8q","b5d4","g7e8","d6e7","f2f7","e7e6","h8f6"],"sanMoves":["d4","d5","c4","e6","Nc3","Nf6","Bg5","Nbd7","cxd5","exd5","Nf3","c6","e3","a6","Bd3","a5","O-O","Nb6","Qb3","a4","Bxf6","axb3","Bxd8","Kxd8","axb3","Rxa1","Rxa1","g6","e4","f6","e5","fxe5","Nxe5","Be6","Re1","Bg7","Nxg6","hxg6","Rxe6","g5","Ne2","Rh4","Bf5","Rh6","Re3","Na8","Rg3","Bf6","f4","Rh5","fxg5","Rxg5","Rf3","Nc7","h4","Rg8","h5","Ke7","h6","Ra8","h7","Bh8","Kf2","Nb5","Rd3","Ra2","Rd2","Ra1","g4","Kf6","Nf4","Kf7","Ke3","Bf6","g5","Bg7","g6+","Ke7","Nh5","Kf8","Bb1","Rxb1","Rf2+","Ke7","Nxg7","Kd6","h8=Q","Nxd4","Ne8+","Ke7","Rf7+","Ke6","Qf6#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"13\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"Queens Gambit Declined\"]\n\n1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Nbd7 5. cxd5 exd5 6. Nf3 c6 7. e3 a6 8. Bd3 a5 9. O-O Nb6 10. Qb3 a4 11. Bxf6 axb3 12. Bxd8 Kxd8 13. axb3 Rxa1 14. Rxa1 g6 15. e4 f6 16. e5 fxe5 17. Nxe5 Be6 18. Re1 Bg7 19. Nxg6 hxg6 20. Rxe6 g5 21. Ne2 Rh4 22. Bf5 Rh6 23. Re3 Na8 24. Rg3 Bf6 25. f4 Rh5 26. fxg5 Rxg5 27. Rf3 Nc7 28. h4 Rg8 29. h5 Ke7 30. h6 Ra8 31. h7 Bh8 32. Kf2 Nb5 33. Rd3 Ra2 34. Rd2 Ra1 35. g4 Kf6 36. Nf4 Kf7 37. Ke3 Bf6 38. g5 Bg7 39. g6+ Ke7 40. Nh5 Kf8 41. Bb1 Rxb1 42. Rf2+ Ke7 43. Nxg7 Kd6 44. h8=Q Nxd4 45. Ne8+ Ke7 46. Rf7+ Ke6 47. Qf6# 1-0\n"},{"game":14,"opening":"Queens Gambit Declined","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":200,"avgBotDepth":9.84,"avgBotMs":1346,"uciMoves":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","g1f3","f8b4","c1g5","e8g8","d1b3","b8c6","e2e3","h7h6","g5f6","d8f6","b3d5","c8f5","f1e2","a8d8","d5b5","f5e4","a1c1","a7a6","b5h5","e4g6","h5h4","f6e6","e1g1","b4c3","c1c3","e6a2","e2d1","f8e8","h4g3","d8d6","c3a3","a2b1","a3c3","b7b5","f3h4","g6d3","d1e2","b1b2","c3d3","b2e2","d3c3","e8e4","h4f5","d6g6","g3c7","e2g4","f5g3","e4e7","c7b6","g4d7","b6a6","b5b4","c3c5","c6e5","a6c8","e7e8","c8d7","e5d7","c5c7","d7b6","f1b1","b6d5","c7a7","g6b6","a7a5","e8d8","g1f1","b4b3","b1b2","d5c3","a5a3","d8b8","g3e2","c3e4","f1e1","e4d6","a3a7","d6c4","b2b1","b3b2","e2c3","b6g6","c3d1","g6g2","h2h4","b8c8","e1e2","g2g1","d4d5","g1h1","a7a4","c4b6","a4d4","c8c2","d4d2","c2d2","e2d2","h1h4","d2c3","b6d5","c3d2","h6h5","d2e2","h4h1","b1b2","h5h4","b2b5","d5f6","f2f4","f6e4","d1f2","h1h2","e2f3","h2f2","f3e4","h4h3","e4f5","h3h2","b5b1","f2e2","b1h1","e2g2","f5e4","g2f2","e4f5","f2g2","e3e4","g8f8","e4e5","f8e7","f5e4","g2f2","f4f5","e7d7","h1a1","f2a2","a1d1","d7e7","e4f3","a2a5","f3e4","a5a2","d1h1","g7g6","f5g6","f7g6","e4f4","e7e6","f4g4","e6e5","g4g3","g6g5","g3g4","e5e4","g4g3","e4e3","h1e1","e3d4","e1b1","a2d2","b1h1","d4e3","h1b1","d2e2","b1c1","e3e4","c1h1","e4e3","h1b1","e3e4","b1h1","e4e3","h1d1","e3e4","d1a1","g5g4","a1h1","e4f5","h1c1","f5g5","c1d1","e2d2","d1c1","d2e2","c1a1","e2d2","a1a5","g5g6","a5a1","g6g5","a1c1","d2e2"],"sanMoves":["d4","d5","c4","e6","Nc3","Nf6","cxd5","exd5","Nf3","Bb4","Bg5","O-O","Qb3","Nc6","e3","h6","Bxf6","Qxf6","Qxd5","Bf5","Be2","Rad8","Qb5","Be4","Rc1","a6","Qh5","Bg6","Qh4","Qe6","O-O","Bxc3","Rxc3","Qxa2","Bd1","Rfe8","Qg3","Rd6","Ra3","Qb1","Rc3","b5","Nh4","Bd3","Be2","Qxb2","Rxd3","Qxe2","Rc3","Re4","Nf5","Rg6","Qxc7","Qg4","Ng3","Re7","Qb6","Qd7","Qxa6","b4","Rc5","Ne5","Qc8+","Re8","Qxd7","Nxd7","Rc7","Nb6","Rb1","Nd5","Ra7","Rb6","Ra5","Rd8","Kf1","b3","Rb2","Nc3","Ra3","Rdb8","Ne2","Ne4","Ke1","Nd6","Ra7","Nc4","Rb1","b2","Nc3","Rg6","Nd1","Rxg2","h4","Rc8","Ke2","Rg1","d5","Rh1","Ra4","Nb6","Rd4","Rc2+","Rd2","Rxd2+","Kxd2","Rxh4","Kc3","Nxd5+","Kd2","h5","Ke2","Rh1","Rxb2","h4","Rb5","Nf6","f4","Ne4","Nf2","Rh2","Kf3","Rxf2+","Kxe4","h3","Kf5","h2","Rb1","Re2","Rh1","Rg2","Ke4","Rf2","Kf5","Rg2","e4","Kf8","e5","Ke7","Ke4","Rf2","f5","Kd7","Ra1","Ra2","Rd1+","Ke7","Kf3","Ra5","Ke4","Ra2","Rh1","g6","fxg6","fxg6","Kf4","Ke6","Kg4","Kxe5","Kg3","g5","Kg4","Ke4","Kg3","Ke3","Re1+","Kd4","Rb1","Rd2","Rh1","Ke3","Rb1","Re2","Rc1","Ke4","Rh1","Ke3","Rb1","Ke4","Rh1","Ke3","Rd1","Ke4","Ra1","g4","Rh1","Kf5","Rc1","Kg5","Rd1","Rd2","Rc1","Re2","Ra1","Rd2","Ra5+","Kg6","Ra1","Kg5","Rc1","Re2"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"14\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Queens Gambit Declined\"]\n\n1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Nf3 Bb4 6. Bg5 O-O 7. Qb3 Nc6 8. e3 h6 9. Bxf6 Qxf6 10. Qxd5 Bf5 11. Be2 Rad8 12. Qb5 Be4 13. Rc1 a6 14. Qh5 Bg6 15. Qh4 Qe6 16. O-O Bxc3 17. Rxc3 Qxa2 18. Bd1 Rfe8 19. Qg3 Rd6 20. Ra3 Qb1 21. Rc3 b5 22. Nh4 Bd3 23. Be2 Qxb2 24. Rxd3 Qxe2 25. Rc3 Re4 26. Nf5 Rg6 27. Qxc7 Qg4 28. Ng3 Re7 29. Qb6 Qd7 30. Qxa6 b4 31. Rc5 Ne5 32. Qc8+ Re8 33. Qxd7 Nxd7 34. Rc7 Nb6 35. Rb1 Nd5 36. Ra7 Rb6 37. Ra5 Rd8 38. Kf1 b3 39. Rb2 Nc3 40. Ra3 Rdb8 41. Ne2 Ne4 42. Ke1 Nd6 43. Ra7 Nc4 44. Rb1 b2 45. Nc3 Rg6 46. Nd1 Rxg2 47. h4 Rc8 48. Ke2 Rg1 49. d5 Rh1 50. Ra4 Nb6 51. Rd4 Rc2+ 52. Rd2 Rxd2+ 53. Kxd2 Rxh4 54. Kc3 Nxd5+ 55. Kd2 h5 56. Ke2 Rh1 57. Rxb2 h4 58. Rb5 Nf6 59. f4 Ne4 60. Nf2 Rh2 61. Kf3 Rxf2+ 62. Kxe4 h3 63. Kf5 h2 64. Rb1 Re2 65. Rh1 Rg2 66. Ke4 Rf2 67. Kf5 Rg2 68. e4 Kf8 69. e5 Ke7 70. Ke4 Rf2 71. f5 Kd7 72. Ra1 Ra2 73. Rd1+ Ke7 74. Kf3 Ra5 75. Ke4 Ra2 76. Rh1 g6 77. fxg6 fxg6 78. Kf4 Ke6 79. Kg4 Kxe5 80. Kg3 g5 81. Kg4 Ke4 82. Kg3 Ke3 83. Re1+ Kd4 84. Rb1 Rd2 85. Rh1 Ke3 86. Rb1 Re2 87. Rc1 Ke4 88. Rh1 Ke3 89. Rb1 Ke4 90. Rh1 Ke3 91. Rd1 Ke4 92. Ra1 g4 93. Rh1 Kf5 94. Rc1 Kg5 95. Rd1 Rd2 96. Rc1 Re2 97. Ra1 Rd2 98. Ra5+ Kg6 99. Ra1 Kg5 100. Rc1 Re2 1/2-1/2\n"},{"game":15,"opening":"Slav Defense","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"win","result":"1-0","termination":"checkmate","plies":139,"avgBotDepth":8.36,"avgBotMs":1400,"uciMoves":["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","a7a6","c1f4","e7e6","e2e3","c6c5","f1d3","d5c4","d3c4","c5d4","d1d4","b8d7","e1g1","b7b5","c4e2","f8c5","d4d2","d8e7","a1d1","e8g8","f4d6","c5d6","d2d6","e7d6","d1d6","c8b7","f1d1","b5b4","c3a4","b7d5","f3g5","d5a2","d6d7","f6d7","d1d7","a6a5","a4b6","a8b8","d7d6","f8d8","b6d7","h7h6","d7b8","d8d6","g5e4","d6b6","b8d7","b6c6","e4c5","f7f6","e2b5","c6c7","e3e4","f6f5","f2f3","g8f7","g1f2","f7e7","b2b3","g7g6","e4e5","g6g5","g2g3","c7c8","b5a6","c8d8","a6b5","f5f4","g3f4","g5f4","h2h4","h6h5","d7f6","d8c8","f6e4","a2b1","b5d3","b1a2","d3c4","c8c6","f2g1","c6c7","c4e6","c7c6","e6d5","c6c7","g1g2","a2b1","e5e6","c7c8","g2h2","b1c2","h2g2","c8d8","d5c4","d8d1","e4g5","d1c1","c4e2","c2g6","e2c4","g6e8","c5d3","c1c4","b3c4","e8c6","d3e5","c6a8","e5g6","e7f6","g6f4","b4b3","f4d3","a5a4","g5h7","f6g7","d3e5","a4a3","e6e7","a8f3","g2f3","b3b2","e7e8q","b2b1q","e8e7","g7h6","e5f7","h6g6","h7f8","g6g7","f7h6","g7h6","e7g5"],"sanMoves":["d4","d5","c4","c6","Nf3","Nf6","Nc3","a6","Bf4","e6","e3","c5","Bd3","dxc4","Bxc4","cxd4","Qxd4","Nbd7","O-O","b5","Be2","Bc5","Qd2","Qe7","Rad1","O-O","Bd6","Bxd6","Qxd6","Qxd6","Rxd6","Bb7","Rfd1","b4","Na4","Bd5","Ng5","Bxa2","Rxd7","Nxd7","Rxd7","a5","Nb6","Rab8","Rd6","Rfd8","Nd7","h6","Nxb8","Rxd6","Ne4","Rb6","Nd7","Rc6","Nec5","f6","Bb5","Rc7","e4","f5","f3","Kf7","Kf2","Ke7","b3","g6","e5","g5","g3","Rc8","Ba6","Rd8","Bb5","f4","gxf4","gxf4","h4","h5","Nf6","Rc8","Nfe4","Bb1","Bd3","Ba2","Bc4","Rc6","Kg1","Rc7","Bxe6","Rc6","Bd5","Rc7","Kg2","Bb1","e6","Rc8","Kh2","Bc2","Kg2","Rd8","Bc4","Rd1","Ng5","Rc1","Be2","Bg6","Bc4","Be8","Nd3","Rxc4","bxc4","Bc6","Ne5","Ba8","Ng6+","Kf6","Nxf4","b3","Nd3","a4","Nh7+","Kg7","Ne5","a3","e7","Bxf3+","Kxf3","b2","e8=Q","b1=Q","Qe7+","Kh6","Nf7+","Kg6","Nf8+","Kg7","Nh6+","Kxh6","Qg5#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"15\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1-0\"]\n[Opening \"Slav Defense\"]\n\n1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 a6 5. Bf4 e6 6. e3 c5 7. Bd3 dxc4 8. Bxc4 cxd4 9. Qxd4 Nbd7 10. O-O b5 11. Be2 Bc5 12. Qd2 Qe7 13. Rad1 O-O 14. Bd6 Bxd6 15. Qxd6 Qxd6 16. Rxd6 Bb7 17. Rfd1 b4 18. Na4 Bd5 19. Ng5 Bxa2 20. Rxd7 Nxd7 21. Rxd7 a5 22. Nb6 Rab8 23. Rd6 Rfd8 24. Nd7 h6 25. Nxb8 Rxd6 26. Ne4 Rb6 27. Nd7 Rc6 28. Nec5 f6 29. Bb5 Rc7 30. e4 f5 31. f3 Kf7 32. Kf2 Ke7 33. b3 g6 34. e5 g5 35. g3 Rc8 36. Ba6 Rd8 37. Bb5 f4 38. gxf4 gxf4 39. h4 h5 40. Nf6 Rc8 41. Nfe4 Bb1 42. Bd3 Ba2 43. Bc4 Rc6 44. Kg1 Rc7 45. Bxe6 Rc6 46. Bd5 Rc7 47. Kg2 Bb1 48. e6 Rc8 49. Kh2 Bc2 50. Kg2 Rd8 51. Bc4 Rd1 52. Ng5 Rc1 53. Be2 Bg6 54. Bc4 Be8 55. Nd3 Rxc4 56. bxc4 Bc6 57. Ne5 Ba8 58. Ng6+ Kf6 59. Nxf4 b3 60. Nd3 a4 61. Nh7+ Kg7 62. Ne5 a3 63. e7 Bxf3+ 64. Kxf3 b2 65. e8=Q b1=Q 66. Qe7+ Kh6 67. Nf7+ Kg6 68. Nf8+ Kg7 69. Nh6+ Kxh6 70. Qg5# 1-0\n"},{"game":16,"opening":"Slav Defense","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"win","result":"0-1","termination":"checkmate","plies":76,"avgBotDepth":8.49,"avgBotMs":1310,"uciMoves":["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","d1b3","e7e6","c1g5","d5c4","b3c4","b7b5","c4c1","f8b4","b1c3","e8g8","g2g3","b4e7","h2h4","b5b4","c3a4","d8a5","a4c5","b8d7","f3e5","e7c5","e5d7","f6d7","d4c5","c8a6","f1g2","d7e5","g5f4","f7f6","f4e5","f6e5","c1c2","b4b3","c2c3","a5c3","b2c3","b3b2","a1d1","a8b8","g2e4","f8d8","d1d8","b8d8","a2a4","a6d3","e4d3","d8d3","e2d3","b2b1q","e1e2","b1h1","d3d4","e5d4","c3c4","h1e4","e2d2","e4f3","g3g4","f3f2","d2d3","f2e3","d3c2","d4d3","c2b2","e3e2","b2b3","d3d2","g4g5","d2d1q","b3c3","e2d2"],"sanMoves":["d4","d5","c4","c6","Nf3","Nf6","Qb3","e6","Bg5","dxc4","Qxc4","b5","Qc1","Bb4+","Nc3","O-O","g3","Be7","h4","b4","Na4","Qa5","Nc5","Nbd7","Ne5","Bxc5","Nxd7","Nxd7","dxc5","Ba6","Bg2","Ne5","Bf4","f6","Bxe5","fxe5","Qc2","b3+","Qc3","Qxc3+","bxc3","b2","Rd1","Rab8","Be4","Rfd8","Rxd8+","Rxd8","a4","Bd3","Bxd3","Rxd3","exd3","b1=Q+","Ke2","Qxh1","d4","exd4","c4","Qe4+","Kd2","Qf3","g4","Qxf2+","Kd3","Qe3+","Kc2","d3+","Kb2","Qe2+","Kb3","d2","g5","d1=Q+","Kc3","Qed2#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"16\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"0-1\"]\n[Opening \"Slav Defense\"]\n\n1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Qb3 e6 5. Bg5 dxc4 6. Qxc4 b5 7. Qc1 Bb4+ 8. Nc3 O-O 9. g3 Be7 10. h4 b4 11. Na4 Qa5 12. Nc5 Nbd7 13. Ne5 Bxc5 14. Nxd7 Nxd7 15. dxc5 Ba6 16. Bg2 Ne5 17. Bf4 f6 18. Bxe5 fxe5 19. Qc2 b3+ 20. Qc3 Qxc3+ 21. bxc3 b2 22. Rd1 Rab8 23. Be4 Rfd8 24. Rxd8+ Rxd8 25. a4 Bd3 26. Bxd3 Rxd3 27. exd3 b1=Q+ 28. Ke2 Qxh1 29. d4 exd4 30. c4 Qe4+ 31. Kd2 Qf3 32. g4 Qxf2+ 33. Kd3 Qe3+ 34. Kc2 d3+ 35. Kb2 Qe2+ 36. Kb3 d2 37. g5 d1=Q+ 38. Kc3 Qed2# 0-1\n"},{"game":17,"opening":"Kings Indian","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":160,"avgBotDepth":9.31,"avgBotMs":1224,"uciMoves":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1d3","a7a5","d4d5","b8a6","e1g1","c8g4","c1e3","a5a4","d3c2","f6d7","h2h3","g4f3","d1f3","a6b4","c2a4","g7c3","b2c3","b4d5","c4d5","a8a4","e3d4","c7c5","d5c6","b7c6","f3d1","a4a6","a2a4","c6c5","d4e3","d8a8","d1c2","a8c6","e3g5","e7e6","f1d1","f8a8","g5e7","d6d5","e4d5","e6d5","c2d2","d7f6","e7f6","c6f6","d2d5","f6c3","a1c1","c3a3","c1c5","a6a4","c5c7","a3a2","d5e5","h7h5","c7d7","a8f8","d7d8","a2a3","e5f6","a4a8","d8d3","a3a4","d3d4","a8a6","f6f4","a4e8","d4e4","a6e6","e4d4","e6e2","d4d7","e8e4","f4f6","e4e6","f6e6","e2e6","d7c7","f8e8","d1d7","e8f8","g1f1","h5h4","f2f3","e6b6","c7c4","f8b8","f1g1","b6b7","d7b7","b8b7","c4h4","b7b3","h4c4","b3a3","g1f2","g8g7","f2g3","g7h7","h3h4","h7g7","c4c5","a3a1","h4h5","f7f6","h5g6","g7g6","g3f4","a1a7","c5c8","a7a2","g2g4","a2a4","f4g3","a4a1","f3f4","a1a3","g3h4","a3a1","f4f5","g6h7","c8c7","h7h6","c7f7","a1h1","h4g3","h1g1","g3f3","g1g4","f7f6","h6h5","f6h6","h5h6","f3g4","h6h7","g4f4","h7g8","f4g5","g8g7","f5f6","g7f7","g5f5","f7f8","f5g6","f8g8","g6f5","g8f8","f5g6","f8g8","g6f5","g8f8"],"sanMoves":["d4","Nf6","c4","g6","Nc3","Bg7","e4","d6","Nf3","O-O","Bd3","a5","d5","Na6","O-O","Bg4","Be3","a4","Bc2","Nd7","h3","Bxf3","Qxf3","Nb4","Bxa4","Bxc3","bxc3","Nxd5","cxd5","Rxa4","Bd4","c5","dxc6","bxc6","Qd1","Ra6","a4","c5","Be3","Qa8","Qc2","Qc6","Bg5","e6","Rfd1","Rfa8","Be7","d5","exd5","exd5","Qd2","Nf6","Bxf6","Qxf6","Qxd5","Qxc3","Rac1","Qa3","Rxc5","Rxa4","Rc7","Qa2","Qe5","h5","Rcd7","Rf8","Rd8","Qa3","Qf6","Ra8","R8d3","Qa4","Rd4","Ra6","Qf4","Qe8","Re4","Re6","Red4","Re2","Rd7","Qe4","Qf6","Qe6","Qxe6","Rxe6","Rc7","Rfe8","Rdd7","Rf8","Kf1","h4","f3","Rb6","Rc4","Rfb8","Kg1","R6b7","Rxb7","Rxb7","Rxh4","Rb3","Rc4","Ra3","Kf2","Kg7","Kg3","Kh7","h4","Kg7","Rc5","Ra1","h5","f6","hxg6","Kxg6","Kf4","Ra7","Rc8","Ra2","g4","Ra4+","Kg3","Ra1","f4","Ra3+","Kh4","Ra1","f5+","Kh7","Rc7+","Kh6","Rf7","Rh1+","Kg3","Rg1+","Kf3","Rxg4","Rxf6+","Kh5","Rh6+","Kxh6","Kxg4","Kh7","Kf4","Kg8","Kg5","Kg7","f6+","Kf7","Kf5","Kf8","Kg6","Kg8","Kf5","Kf8","Kg6","Kg8","Kf5","Kf8"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"17\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Kings Indian\"]\n\n1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Bd3 a5 7. d5 Na6 8. O-O Bg4 9. Be3 a4 10. Bc2 Nd7 11. h3 Bxf3 12. Qxf3 Nb4 13. Bxa4 Bxc3 14. bxc3 Nxd5 15. cxd5 Rxa4 16. Bd4 c5 17. dxc6 bxc6 18. Qd1 Ra6 19. a4 c5 20. Be3 Qa8 21. Qc2 Qc6 22. Bg5 e6 23. Rfd1 Rfa8 24. Be7 d5 25. exd5 exd5 26. Qd2 Nf6 27. Bxf6 Qxf6 28. Qxd5 Qxc3 29. Rac1 Qa3 30. Rxc5 Rxa4 31. Rc7 Qa2 32. Qe5 h5 33. Rcd7 Rf8 34. Rd8 Qa3 35. Qf6 Ra8 36. R8d3 Qa4 37. Rd4 Ra6 38. Qf4 Qe8 39. Re4 Re6 40. Red4 Re2 41. Rd7 Qe4 42. Qf6 Qe6 43. Qxe6 Rxe6 44. Rc7 Rfe8 45. Rdd7 Rf8 46. Kf1 h4 47. f3 Rb6 48. Rc4 Rfb8 49. Kg1 R6b7 50. Rxb7 Rxb7 51. Rxh4 Rb3 52. Rc4 Ra3 53. Kf2 Kg7 54. Kg3 Kh7 55. h4 Kg7 56. Rc5 Ra1 57. h5 f6 58. hxg6 Kxg6 59. Kf4 Ra7 60. Rc8 Ra2 61. g4 Ra4+ 62. Kg3 Ra1 63. f4 Ra3+ 64. Kh4 Ra1 65. f5+ Kh7 66. Rc7+ Kh6 67. Rf7 Rh1+ 68. Kg3 Rg1+ 69. Kf3 Rxg4 70. Rxf6+ Kh5 71. Rh6+ Kxh6 72. Kxg4 Kh7 73. Kf4 Kg8 74. Kg5 Kg7 75. f6+ Kf7 76. Kf5 Kf8 77. Kg6 Kg8 78. Kf5 Kf8 79. Kg6 Kg8 80. Kf5 Kf8 1/2-1/2\n"},{"game":18,"opening":"Kings Indian","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"loss","result":"1-0","termination":"checkmate","plies":155,"avgBotDepth":8.62,"avgBotMs":893,"uciMoves":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","h2h3","e8g8","c1g5","b8c6","g1e2","c8d7","f2f4","h7h6","g5f6","g7f6","d1d3","c6b4","d3d2","e7e5","e1c1","e5d4","e2d4","f8e8","f1e2","b4c6","d4f3","f6c3","b2c3","e8e4","e2d3","e4e8","d1f1","d8f6","g2g4","a8d8","c1b1","d7e6","f4f5","g6f5","g4g5","h6g5","f3g5","c6e5","h1g1","g8h8","f1f4","f6h6","d2f2","e5g6","f4f5","e8e7","f5f6","d8e8","f6e6","f7e6","g5f7","e7f7","f2f7","e8e7","f7g6","h6g6","d3g6","e6e5","g6e4","b7b6","b1c2","e7f7","c2b3","f7f4","g1g4","f4f6","g4h4","h8g8","h4g4","g8f8","b3a3","f6f4","a3a4","a7a6","g4f4","e5f4","a4b3","f8g7","e4f3","g7f6","h3h4","f6e5","a2a3","a6a5","b3a4","e5f5","a4b5","c7c5","b5b6","a5a4","b6a5","f5g6","a5a4","g6f7","a4b5","f7f6","a3a4","d6d5","c4d5","c5c4","b5c6","f6e7","a4a5","e7f6","d5d6","f6e6","d6d7","e6e7","c6c7","e7f8","c7b6","f8e7","b6c7","e7f8","c7d6","f8g8","d6c7","g8g7","c7d6","g7g8","d7d8q","g8g7","f3d5","g7h7","d8e7","h7h6","d6c6","h6g6","d5f3","g6h6","c6d6","h6g6","a5a6","g6h6","d6c6","h6g6","e7f8","g6h7","f8d8","h7g7","d8g5","g7f7","a6a7","f7f8","a7a8q","f8f7","f3d5"],"sanMoves":["d4","Nf6","c4","g6","Nc3","Bg7","e4","d6","h3","O-O","Bg5","Nc6","Nge2","Bd7","f4","h6","Bxf6","Bxf6","Qd3","Nb4","Qd2","e5","O-O-O","exd4","Nxd4","Re8","Be2","Nc6","Nf3","Bxc3","bxc3","Rxe4","Bd3","Re8","Rdf1","Qf6","g4","Rad8","Kb1","Be6","f5","gxf5","g5","hxg5","Nxg5","Ne5","Rhg1","Kh8","Rf4","Qh6","Qf2","Ng6","Rxf5","Re7","Rf6","Rde8","Rxe6","fxe6","Nf7+","Rxf7","Qxf7","Re7","Qxg6","Qxg6","Bxg6","e5","Be4","b6","Kc2","Rf7","Kb3","Rf4","Rg4","Rf6","Rh4+","Kg8","Rg4+","Kf8","Ka3","Rf4","Ka4","a6","Rxf4+","exf4","Kb3","Kg7","Bf3","Kf6","h4","Ke5","a3","a5","Ka4","Kf5","Kb5","c5","Kxb6","a4","Ka5","Kg6","Kxa4","Kf7","Kb5","Kf6","a4","d5","cxd5","c4","Kc6","Ke7","a5","Kf6","d6","Ke6","d7","Ke7","Kc7","Kf8","Kb6","Ke7","Kc7","Kf8","Kd6","Kg8","Kc7","Kg7","Kd6","Kg8","d8=Q+","Kg7","Bd5","Kh7","Qe7+","Kh6","Kc6","Kg6","Bf3","Kh6","Kd6","Kg6","a6","Kh6","Kc6","Kg6","Qf8","Kh7","Qd8","Kg7","Qg5+","Kf7","a7","Kf8","a8=Q+","Kf7","Bd5#"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"18\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1-0\"]\n[Opening \"Kings Indian\"]\n\n1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. h3 O-O 6. Bg5 Nc6 7. Nge2 Bd7 8. f4 h6 9. Bxf6 Bxf6 10. Qd3 Nb4 11. Qd2 e5 12. O-O-O exd4 13. Nxd4 Re8 14. Be2 Nc6 15. Nf3 Bxc3 16. bxc3 Rxe4 17. Bd3 Re8 18. Rdf1 Qf6 19. g4 Rad8 20. Kb1 Be6 21. f5 gxf5 22. g5 hxg5 23. Nxg5 Ne5 24. Rhg1 Kh8 25. Rf4 Qh6 26. Qf2 Ng6 27. Rxf5 Re7 28. Rf6 Rde8 29. Rxe6 fxe6 30. Nf7+ Rxf7 31. Qxf7 Re7 32. Qxg6 Qxg6 33. Bxg6 e5 34. Be4 b6 35. Kc2 Rf7 36. Kb3 Rf4 37. Rg4 Rf6 38. Rh4+ Kg8 39. Rg4+ Kf8 40. Ka3 Rf4 41. Ka4 a6 42. Rxf4+ exf4 43. Kb3 Kg7 44. Bf3 Kf6 45. h4 Ke5 46. a3 a5 47. Ka4 Kf5 48. Kb5 c5 49. Kxb6 a4 50. Ka5 Kg6 51. Kxa4 Kf7 52. Kb5 Kf6 53. a4 d5 54. cxd5 c4 55. Kc6 Ke7 56. a5 Kf6 57. d6 Ke6 58. d7 Ke7 59. Kc7 Kf8 60. Kb6 Ke7 61. Kc7 Kf8 62. Kd6 Kg8 63. Kc7 Kg7 64. Kd6 Kg8 65. d8=Q+ Kg7 66. Bd5 Kh7 67. Qe7+ Kh6 68. Kc6 Kg6 69. Bf3 Kh6 70. Kd6 Kg6 71. a6 Kh6 72. Kc6 Kg6 73. Qf8 Kh7 74. Qd8 Kg7 75. Qg5+ Kf7 76. a7 Kf8 77. a8=Q+ Kf7 78. Bd5# 1-0\n"},{"game":19,"opening":"Nimzo-Indian","bookPlies":6,"botColor":"w","white":"HiddenQueen-Bot (v2-check-sf2400, d12)","black":"Stockfish 19 (Elo 2400)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":85,"avgBotDepth":8.78,"avgBotMs":1497,"uciMoves":["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","a2a3","b4e7","e2e4","e8g8","e4e5","f6e8","g1f3","d7d6","c1e3","d6e5","d4e5","g8h8","d1d8","e7d8","f1d3","a7a5","e3c5","f8g8","e1g1","b8d7","c5e3","f7f6","e5f6","d8f6","c4c5","f6e7","c3e4","h7h6","a1c1","e8f6","c5c6","b7c6","c1c6","g8d8","c6e6","e7f8","f1d1","d7b8","e6f6","g7f6","e3d4","b8d7","e4f6","d7b6","f6e8","d8d4","f3d4","c8g4","d1e1","a8d8","e1e4","f8c5","e4g4","c5d4","g4h4","d4b2","h4h6","h8g8","d3b5","d8d1","b5f1","g8f8","e8c7","b6c4","c7e6","f8g8","h6g6","g8h7","g6g3","c4d2","e6g5","h7h8","g5f7","h8h7","f7g5","h7h6","g5f7","h6h7","f7g5"],"sanMoves":["d4","Nf6","c4","e6","Nc3","Bb4","a3","Be7","e4","O-O","e5","Ne8","Nf3","d6","Be3","dxe5","dxe5","Kh8","Qxd8","Bxd8","Bd3","a5","Bc5","Rg8","O-O","Nd7","Be3","f6","exf6","Bxf6","c5","Be7","Ne4","h6","Rac1","Nef6","c6","bxc6","Rxc6","Rd8","Rxe6","Bf8","Rd1","Nb8","Rxf6","gxf6","Bd4","Nd7","Nxf6","Nb6","Ne8+","Rxd4","Nxd4","Bg4","Re1","Rd8","Re4","Bc5","Rxg4","Bxd4","Rh4","Bxb2","Rxh6+","Kg8","Bb5","Rd1+","Bf1","Kf8","Nxc7","Nc4","Ne6+","Kg8","Rg6+","Kh7","Rg3","Nd2","Ng5+","Kh8","Nf7+","Kh7","Ng5+","Kh6","Nf7+","Kh7","Ng5+"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"19\"]\n[White \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Black \"Stockfish 19 (Elo 2400)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Nimzo-Indian\"]\n\n1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. a3 Be7 5. e4 O-O 6. e5 Ne8 7. Nf3 d6 8. Be3 dxe5 9. dxe5 Kh8 10. Qxd8 Bxd8 11. Bd3 a5 12. Bc5 Rg8 13. O-O Nd7 14. Be3 f6 15. exf6 Bxf6 16. c5 Be7 17. Ne4 h6 18. Rac1 Nef6 19. c6 bxc6 20. Rxc6 Rd8 21. Rxe6 Bf8 22. Rd1 Nb8 23. Rxf6 gxf6 24. Bd4 Nd7 25. Nxf6 Nb6 26. Ne8+ Rxd4 27. Nxd4 Bg4 28. Re1 Rd8 29. Re4 Bc5 30. Rxg4 Bxd4 31. Rh4 Bxb2 32. Rxh6+ Kg8 33. Bb5 Rd1+ 34. Bf1 Kf8 35. Nxc7 Nc4 36. Ne6+ Kg8 37. Rg6+ Kh7 38. Rg3 Nd2 39. Ng5+ Kh8 40. Nf7+ Kh7 41. Ng5+ Kh6 42. Nf7+ Kh7 43. Ng5+ 1/2-1/2\n"},{"game":20,"opening":"Nimzo-Indian","bookPlies":6,"botColor":"b","white":"Stockfish 19 (Elo 2400)","black":"HiddenQueen-Bot (v2-check-sf2400, d12)","outcome":"draw","result":"1/2-1/2","termination":"threefold-repetition","plies":98,"avgBotDepth":10.24,"avgBotMs":1189,"uciMoves":["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","g1f3","e8g8","c1g5","h7h6","g5f6","d8f6","a1c1","b8c6","d1b3","a7a5","e2e3","a5a4","b3c2","a4a3","b2b3","d7d5","f1e2","f6g6","c2g6","f7g6","h2h3","d5c4","b3c4","c8d7","e1g1","b4c3","c1c3","a8a4","e2d3","c6b4","d3b1","f8d8","c3b3","d7e8","h3h4","b7b6","f3e5","c7c5","g1h2","c5d4","h2g3","d4e3","f1e1","e3f2","g3f2","d8d2","f2g3","d2b2","b3f3","b4c2","b1c2","b2c2","e1f1","a4a8","f3f8","g8h7","f1f7","c2a2","e5d7","e8f7","f8a8","h6h5","d7e5","f7g8","e5f3","h7h8","f3e5","h8h7","a8b8","a2b2","e5f3","h7h8","f3g5","a3a2","g5f7","h8h7","f7g5","h7h8","b8a8","b2c2","g3h2","c2f2","h2h3","f2e2","g5f7","h8h7","f7g5","h7h8","g5f7","h8h7","f7g5","h7h8"],"sanMoves":["d4","Nf6","c4","e6","Nc3","Bb4","Nf3","O-O","Bg5","h6","Bxf6","Qxf6","Rc1","Nc6","Qb3","a5","e3","a4","Qc2","a3","b3","d5","Be2","Qg6","Qxg6","fxg6","h3","dxc4","bxc4","Bd7","O-O","Bxc3","Rxc3","Ra4","Bd3","Nb4","Bb1","Rd8","Rb3","Be8","h4","b6","Ne5","c5","Kh2","cxd4","Kg3","dxe3","Re1","exf2","Kxf2","Rd2+","Kg3","Rb2","Rf3","Nc2","Bxc2","Rxc2","Ref1","Ra8","Rf8+","Kh7","R1f7","Rxa2","Nd7","Bxf7","Rxa8","h5","Ne5","Bg8","Nf3","Kh8","Ne5","Kh7","Rb8","Rb2","Nf3","Kh8","Ng5","a2","Nf7+","Kh7","Ng5+","Kh8","Ra8","Rc2","Kh2","Rf2","Kh3","Re2","Nf7+","Kh7","Ng5+","Kh8","Nf7+","Kh7","Ng5+","Kh8"],"pgn":"[Event \"Hidden Queen Bot Benchmark (v2-check-sf2400)\"]\n[Site \"Local CLI\"]\n[Date \"2026.12.23\"]\n[Round \"20\"]\n[White \"Stockfish 19 (Elo 2400)\"]\n[Black \"HiddenQueen-Bot (v2-check-sf2400, d12)\"]\n[Result \"1/2-1/2\"]\n[Opening \"Nimzo-Indian\"]\n\n1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Nf3 O-O 5. Bg5 h6 6. Bxf6 Qxf6 7. Rc1 Nc6 8. Qb3 a5 9. e3 a4 10. Qc2 a3 11. b3 d5 12. Be2 Qg6 13. Qxg6 fxg6 14. h3 dxc4 15. bxc4 Bd7 16. O-O Bxc3 17. Rxc3 Ra4 18. Bd3 Nb4 19. Bb1 Rd8 20. Rb3 Be8 21. h4 b6 22. Ne5 c5 23. Kh2 cxd4 24. Kg3 dxe3 25. Re1 exf2 26. Kxf2 Rd2+ 27. Kg3 Rb2 28. Rf3 Nc2 29. Bxc2 Rxc2 30. Ref1 Ra8 31. Rf8+ Kh7 32. R1f7 Rxa2 33. Nd7 Bxf7 34. Rxa8 h5 35. Ne5 Bg8 36. Nf3 Kh8 37. Ne5 Kh7 38. Rb8 Rb2 39. Nf3 Kh8 40. Ng5 a2 41. Nf7+ Kh7 42. Ng5+ Kh8 43. Ra8 Rc2 44. Kh2 Rf2 45. Kh3 Re2 46. Nf7+ Kh7 47. Ng5+ Kh8 48. Nf7+ Kh7 49. Ng5+ Kh8 1/2-1/2\n"}]};
+    const s = DATA.summary;
+    document.getElementById('subtitle').textContent =
+      s.totalGames + ' games · 25 balanced opening pairs · ' +
+      'Bot avg depth ' + s.avgBotDepth + ' (' + s.avgBotMs + ' ms/move) vs Stockfish 19 (UCI_Elo ' + s.sfElo + ', ' + s.sfMovetimeMs + ' ms/move)';
+    document.getElementById('statsBar').innerHTML =
+      '<span class="stat-pill">W/D/L: <strong>' + s.wins + '/' + s.draws + '/' + s.losses + '</strong></span>' +
+      '<span class="stat-pill">Score: <strong>' + s.score + '/' + s.totalGames + ' (' + s.winRatePct + '%)</strong></span>' +
+      (s.estimatedElo !== null
+        ? '<span class="stat-pill">Elo: <strong>~' + s.estimatedElo + '</strong> [' + s.estimatedEloLow + '–' + s.estimatedEloHigh + ']</span>'
+        : '');
+
+    const SYM = { p:'pawn', r:'rook', n:'knight', b:'bishop', q:'queen', k:'king' };
+    const VAL = { p:1, n:3, b:3, r:5, q:9, k:0 };
+    const ORDER = { q:0, r:1, b:2, n:3, p:4, k:5 };
+    const FILES = 'abcdefgh';
+    const RANKS = '12345678';
+
+    function startBoard() {
+      const b = new Array(64).fill(null);
+      const back = ['r','n','b','q','k','b','n','r'];
+      for (let f = 0; f < 8; f++) {
+        b[f] = { c:'w', r:back[f] };
+        b[8+f] = { c:'w', r:'p' };
+        b[48+f] = { c:'b', r:'p' };
+        b[56+f] = { c:'b', r:back[f] };
+      }
+      return b;
+    }
+
+    function sqIdx(alg) {
+      return (alg.charCodeAt(1) - 49) * 8 + (alg.charCodeAt(0) - 97);
+    }
+
+    function computeSnapshots(uciMoves, sanMoves) {
+      const snaps = [{ board: startBoard(), from: -1, to: -1, capW: [], capB: [], inCheck: false, turn: 'w' }];
+      for (let i = 0; i < uciMoves.length; i++) {
+        const uci = uciMoves[i];
+        const san = sanMoves[i] || '';
+        const prev = snaps[snaps.length - 1];
+        const b = prev.board.map(x => x ? { c: x.c, r: x.r } : null);
+        const capW = prev.capW.slice();
+        const capB = prev.capB.slice();
+        const from = sqIdx(uci.slice(0,2));
+        const to = sqIdx(uci.slice(2,4));
+        const promo = uci[4] || null;
+        const p = b[from];
+        if (!p) { snaps.push({ board: b, from, to, capW, capB, inCheck: false, turn: prev.turn === 'w' ? 'b' : 'w' }); continue; }
+        let captured = b[to];
+        if (p.r === 'p' && Math.abs((from % 8) - (to % 8)) === 1 && !captured) {
+          const capSq = Math.floor(from / 8) * 8 + (to % 8);
+          captured = b[capSq];
+          b[capSq] = null;
+        }
+        if (captured) {
+          if (p.c === 'w') capW.push(captured.r);
+          else capB.push(captured.r);
+        }
+        if (p.r === 'k' && Math.abs((from % 8) - (to % 8)) === 2) {
+          const rRank = Math.floor(from / 8) * 8;
+          if (to % 8 === 6) { b[rRank + 5] = b[rRank + 7]; b[rRank + 7] = null; }
+          if (to % 8 === 2) { b[rRank + 3] = b[rRank + 0]; b[rRank + 0] = null; }
+        }
+        b[to] = promo ? { c: p.c, r: promo } : p;
+        b[from] = null;
+        snaps.push({
+          board: b,
+          from,
+          to,
+          capW,
+          capB,
+          inCheck: san.includes('+') || san.includes('#'),
+          turn: p.c === 'w' ? 'b' : 'w',
+        });
+      }
+      return snaps;
+    }
+
+    function materialDiff(board) {
+      let w = 0, b = 0;
+      for (const p of board) {
+        if (!p) continue;
+        if (p.c === 'w') w += VAL[p.r];
+        else b += VAL[p.r];
+      }
+      return w - b;
+    }
+
+    function renderCapsHtml(colorCaptured, list, diff) {
+      const sorted = list.slice().sort((a,b) => ORDER[a] - ORDER[b]);
+      const pieceColor = colorCaptured === 'w' ? 'b' : 'w';
+      let html = sorted.map(r => '<svg class="hq-piece hq-piece--' + pieceColor + '" viewBox="0 0 48 48"><use href="#hq-' + SYM[r] + '"/></svg>').join('');
+      if (diff > 0) html += '<span class="mat-badge mono">+' + diff + '</span>';
+      return html;
+    }
+
+    let filter = 'all';
+    let query = '';
+    let currentGame = DATA.games[0];
+    let snaps = computeSnapshots(currentGame.uciMoves, currentGame.sanMoves);
+    let ply = 0;
+    let flipped = false;
+    let autoplayTimer = null;
+
+    function stopAutoplay() {
+      if (autoplayTimer) { clearInterval(autoplayTimer); autoplayTimer = null; }
+      document.getElementById('btnPlay').textContent = 'Autoplay';
+    }
+
+    function renderGameList() {
+      const list = document.getElementById('gameList');
+      list.innerHTML = '';
+      const q = query.trim().toLowerCase();
+      let shown = 0;
+      for (const g of DATA.games) {
+        if (filter !== 'all' && g.outcome !== filter) continue;
+        if (q && !g.opening.toLowerCase().includes(q) && !String(g.game).includes(q)) continue;
+        shown++;
+        const btn = document.createElement('button');
+        btn.className = 'game-item' + (g.game === currentGame.game ? ' active' : '');
+        btn.innerHTML =
+          '<span class="mono">#' + String(g.game).padStart(3,'0') + '</span>' +
+          '<span><strong>' + g.opening + '</strong><br><span style="color:var(--muted)">Bot ' + (g.botColor === 'w' ? 'White' : 'Black') + ' · ' + g.plies + ' plies</span></span>' +
+          '<span class="outcome outcome-' + g.outcome + '">' + g.outcome + '</span>';
+        btn.onclick = () => selectGame(g);
+        list.appendChild(btn);
+      }
+      document.getElementById('countLine').textContent = 'Showing ' + shown + ' of ' + DATA.games.length + ' games';
+    }
+
+    function renderBoard() {
+      const snap = snaps[ply];
+      const boardEl = document.getElementById('board');
+      const diff = materialDiff(snap.board);
+      const frag = document.createDocumentFragment();
+      for (let row = 0; row < 8; row++) {
+        const rank = flipped ? row : 7 - row;
+        for (let col = 0; col < 8; col++) {
+          const file = flipped ? 7 - col : col;
+          const idx = rank * 8 + file;
+          const isDark = (file + rank) % 2 === 0;
+          const p = snap.board[idx];
+          const isCheckKing = snap.inCheck && p && p.r === 'k' && p.c === snap.turn;
+          const sq = document.createElement('div');
+          sq.className = 'sq' +
+            (isDark ? ' dark' : '') +
+            (idx === snap.from || idx === snap.to ? ' last' : '') +
+            (isCheckKing ? ' check' : '');
+          if (col === 0) sq.innerHTML += '<span class="coord-r">' + RANKS[rank] + '</span>';
+          if (row === 7) sq.innerHTML += '<span class="coord-f">' + FILES[file] + '</span>';
+          if (p) {
+            sq.innerHTML += '<svg class="hq-piece hq-piece--' + p.c + '" viewBox="0 0 48 48"><use href="#hq-' + SYM[p.r] + '"/></svg>';
+          }
+          frag.appendChild(sq);
+        }
+      }
+      boardEl.innerHTML = '';
+      boardEl.appendChild(frag);
+
+      const topColor = flipped ? 'w' : 'b';
+      const bottomColor = flipped ? 'b' : 'w';
+      document.getElementById('topPlayer').textContent = topColor === 'w' ? currentGame.white : currentGame.black;
+      document.getElementById('topRole').textContent = topColor === 'w' ? 'White' : 'Black';
+      document.getElementById('topCaps').innerHTML = renderCapsHtml(
+        topColor,
+        topColor === 'w' ? snap.capW : snap.capB,
+        topColor === 'w' ? diff : -diff,
+      );
+      document.getElementById('bottomPlayer').textContent = bottomColor === 'w' ? currentGame.white : currentGame.black;
+      document.getElementById('bottomRole').textContent = bottomColor === 'w' ? 'White' : 'Black';
+      document.getElementById('bottomCaps').innerHTML = renderCapsHtml(
+        bottomColor,
+        bottomColor === 'w' ? snap.capW : snap.capB,
+        bottomColor === 'w' ? diff : -diff,
+      );
+
+      const slider = document.getElementById('plySlider');
+      slider.max = String(snaps.length - 1);
+      slider.value = String(ply);
+      document.getElementById('plyReadout').textContent = ply + '/' + (snaps.length - 1);
+
+      document.getElementById('btnPrev').disabled = ply <= 0;
+      document.getElementById('btnStart').disabled = ply <= 0;
+      document.getElementById('btnNext').disabled = ply >= snaps.length - 1;
+      document.getElementById('btnEnd').disabled = ply >= snaps.length - 1;
+
+      let activeCell = null;
+      document.querySelectorAll('td.ply').forEach(td => {
+        const isCur = Number(td.dataset.ply) === ply;
+        td.classList.toggle('cur', isCur);
+        if (isCur) activeCell = td;
+      });
+      if (activeCell) {
+        const container = document.getElementById('movesScroll');
+        const top = activeCell.offsetTop;
+        const bottom = top + activeCell.offsetHeight;
+        if (top < container.scrollTop) container.scrollTop = top - 6;
+        else if (bottom > container.scrollTop + container.clientHeight) {
+          container.scrollTop = bottom - container.clientHeight + 6;
+        }
+      }
+    }
+
+    function renderMoves() {
+      const t = document.getElementById('moveTable');
+      t.innerHTML = '';
+      for (let i = 0; i < currentGame.sanMoves.length; i += 2) {
+        const tr = document.createElement('tr');
+        const num = Math.floor(i/2) + 1;
+        const w = currentGame.sanMoves[i] || '';
+        const b = currentGame.sanMoves[i+1] || '';
+        tr.innerHTML =
+          '<td class="num">' + num + '.</td>' +
+          '<td class="ply" data-ply="' + (i+1) + '">' + w + '</td>' +
+          (b ? '<td class="ply" data-ply="' + (i+2) + '">' + b + '</td>' : '<td></td>');
+        t.appendChild(tr);
+      }
+      t.querySelectorAll('td.ply').forEach(td => {
+        td.onclick = () => { stopAutoplay(); ply = Number(td.dataset.ply); renderBoard(); };
+      });
+    }
+
+    function selectGame(g) {
+      stopAutoplay();
+      currentGame = g;
+      snaps = computeSnapshots(g.uciMoves, g.sanMoves);
+      ply = Math.min(g.bookPlies || 0, snaps.length - 1);
+      flipped = g.botColor === 'b';
+      document.getElementById('gameTitle').textContent =
+        'Game #' + g.game + ' — ' + g.opening + ' (' + g.result + ', ' + g.termination + ')';
+      document.getElementById('gameMeta').textContent =
+        'Bot played ' + (g.botColor === 'w' ? 'White' : 'Black') +
+        ' · avg depth ' + g.avgBotDepth + ' (' + g.avgBotMs + ' ms/move) · ' + g.plies + ' plies';
+      document.getElementById('pgnBox').value = g.pgn;
+      renderGameList();
+      renderMoves();
+      renderBoard();
+    }
+
+    document.querySelectorAll('#filterBar .btn').forEach(btn => {
+      btn.onclick = () => {
+        filter = btn.dataset.filter;
+        document.querySelectorAll('#filterBar .btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        renderGameList();
+      };
+    });
+    document.getElementById('searchBox').oninput = (e) => { query = e.target.value; renderGameList(); };
+    document.getElementById('plySlider').oninput = (e) => { stopAutoplay(); ply = Number(e.target.value); renderBoard(); };
+    document.getElementById('btnStart').onclick = () => { stopAutoplay(); ply = 0; renderBoard(); };
+    document.getElementById('btnPrev').onclick = () => { stopAutoplay(); if (ply > 0) { ply--; renderBoard(); } };
+    document.getElementById('btnNext').onclick = () => { stopAutoplay(); if (ply < snaps.length - 1) { ply++; renderBoard(); } };
+    document.getElementById('btnEnd').onclick = () => { stopAutoplay(); ply = snaps.length - 1; renderBoard(); };
+    document.getElementById('btnFlip').onclick = () => { flipped = !flipped; renderBoard(); };
+    document.getElementById('btnPlay').onclick = () => {
+      if (autoplayTimer) { stopAutoplay(); return; }
+      document.getElementById('btnPlay').textContent = 'Pause';
+      autoplayTimer = setInterval(() => {
+        if (ply < snaps.length - 1) { ply++; renderBoard(); }
+        else { stopAutoplay(); }
+      }, 450);
+    };
+    document.getElementById('btnCopyPgn').onclick = () => {
+      navigator.clipboard?.writeText(currentGame.pgn);
+      const btn = document.getElementById('btnCopyPgn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy PGN'; }, 1400);
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (e.key === 'ArrowRight') { stopAutoplay(); if (ply < snaps.length - 1) { ply++; renderBoard(); } }
+      else if (e.key === 'ArrowLeft') { stopAutoplay(); if (ply > 0) { ply--; renderBoard(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); stopAutoplay(); ply = 0; renderBoard(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); stopAutoplay(); ply = snaps.length - 1; renderBoard(); }
+      else if (e.key === ' ') { e.preventDefault(); document.getElementById('btnPlay').click(); }
+      else if (e.key === 'f' || e.key === 'F') { flipped = !flipped; renderBoard(); }
+    });
+
+    selectGame(currentGame);
+  </script>
+</body>
+</html>

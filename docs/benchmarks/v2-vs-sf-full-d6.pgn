@@ -1,0 +1,71 @@
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "1"]
+[White "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Black "Stockfish 19 (Skill 20)"]
+[Result "1/2-1/2"]
+[Opening "Italian Game"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d4 Bxd4 5. Nxd4 Nxd4 6. c3 Ne6 7. O-O Qe7 8. Qd5 d6 9. Bb5+ Kf8 10. Qd1 h5 11. Be3 Nf6 12. Nd2 Ng4 13. Qe2 Nf4 14. Bxf4 exf4 15. Rad1 Ne5 16. Nc4 g5 17. Nxe5 dxe5 18. a3 Rh6 19. Bc4 Bg4 20. f3 Bd7 21. Bd5 Bc8 22. a4 a5 23. Qf2 Raa6 24. Rfe1 g4 25. Rd3 Kg7 26. Rd2 Rag6 27. b3 gxf3 28. Qxf3 Qf6 29. Rf2 Qe7 30. Qd3 h4 31. Bc4 Rg5 32. Ref1 b6 33. Kh1 Qd7 34. Qc2 Bb7 35. Bb5 Qe7 36. Rd1 Bc8 37. h3 Rhg6 38. Bc4 Rg3 39. Qb2 Kf8 40. b4 Rc6 41. Qa2 Rxc3 42. Bb5 Rd6 43. Rxd6 Qxd6 44. bxa5 bxa5 45. Rd2 Be6 46. Rxd6 Bxa2 47. Ra6 c5 48. Rxa5 Bb1 49. Bc6 Rc1+ 50. Kh2 Bd3 51. Ra8+ Ke7 52. a5 Ra1 53. Ra7+ Kd6 54. Bb7 c4 55. Ra8 Kc7 56. a6 f6 57. Rc8+ Kb6 58. Rc6+ Kb5 59. Rc8 Kb4 60. Rb8 Kc3 61. Ra8 Kb4 62. a7 Kc3 63. Bc6 Kd2 64. Bb5 Ke3 65. Bxc4 Bxc4 66. Rc8 Rxa7 67. Rxc4 Ra2 68. Rb4 Kd3 69. Kg1 Ke3 70. Rc4 Ra1+ 71. Kh2 Re1 72. Rc6 Kxe4 73. Rxf6 Ke3 74. Re6 Kd2 75. Rd6+ Ke3 76. Rd8 e4 77. Re8 Rc1 78. Rd8 Rc2 79. Kg1 Rc6 80. Re8 Rc1+ 81. Kh2 Rc7 82. Kg1 Rc1+ 83. Kh2 Kd3 84. Rd8+ Ke2 85. Rf8 Rf1 86. Rd8 e3 87. Rd4 Ke1 88. Rd3 Ke2 89. Rd4 Ke1 90. Rd3 Rf2 91. Kg1 Rf1+ 92. Kh2 1/2-1/2
+
+
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "2"]
+[White "Stockfish 19 (Skill 20)"]
+[Black "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Result "1/2-1/2"]
+[Opening "Italian Game"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Bxc3+ 8. bxc3 Nxe4 9. d5 Na5 10. Bd3 Nxc3 11. Qd2 Qe7+ 12. Kf1 Qb4 13. Bb2 Nxd5 14. Qg5 d6 15. Bxg7 Rg8 16. Bxh7 Rxg7 17. Qxg7 Nc6 18. Qg8+ Ke7 19. Re1+ Ne5 20. Qg5+ Ke8 21. Qg8+ Ke7 22. Qg5+ Ke8 23. Nxe5 dxe5 24. Qxe5+ Be6 25. Qxd5 Qxe1+ 26. Kxe1 Bxd5 27. Bb1 c5 28. f3 c4 29. h4 c3 30. h5 Rc8 31. h6 c2 32. Bxc2 Rxc2 33. Rh5 Rc1+ 34. Kd2 Rc8 35. h7 Ke7 36. h8=Q Rxh8 37. Rxh8 Bxa2 38. Rh5 b6 39. f4 Kd6 40. Kc3 Bd5 41. g4 Kc5 42. Rh8 b5 43. Rc8+ Bc6 44. Rc7 b4+ 45. Kd3 a5 46. Rxf7 a4 47. f5 a3 48. Re7 b3 49. Kc3 b2 50. Re1 Bd5 51. g5 Ba2 52. Kc2 Kb4 53. g6 Bb3+ 54. Kb1 Bc4 55. Re3 Bb5 56. Rf3 Bc6 57. Re3 Bd7 58. Ka2 Bxf5 59. Rb3+ Kc5 60. g7 Be6 61. Kxa3 Bxb3 62. Kxb2 Kb4 63. Kc1 Kc3 64. Kb1 Bd5 65. Kc1 Kd4 66. Kd2 Ke5 67. Kc3 Kf6 68. g8=Q Bxg8 1/2-1/2
+
+
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "3"]
+[White "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Black "Stockfish 19 (Skill 20)"]
+[Result "1/2-1/2"]
+[Opening "Ruy Lopez (Morphy)"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O Bg4 6. h3 Bxf3 7. Qxf3 Qf6 8. Qg3 Ne7 9. d3 Ng6 10. Bg5 Qe6 11. Nd2 Be7 12. Nc4 Bxg5 13. Qxg5 f6 14. Qg4 Qxg4 15. hxg4 Nf8 16. g5 Ne6 17. gxf6 gxf6 18. Ne3 h5 19. Rad1 h4 20. Nf5 Kf7 21. d4 exd4 22. Kh2 c5 23. Rd3 c4 24. Rd2 Rad8 25. Rfd1 c5 26. f3 Nf4 27. g3 hxg3+ 28. Kxg3 Ne6 29. Kf2 Rdg8 30. Nd6+ Ke7 31. Nf5+ Kd7 32. Ne3 Nf4 33. Ng4 Ke7 34. Kg3 Ng6 35. f4 Kf7 36. Rf2 Rh5 37. e5 Ne7 38. exf6 Nd5 39. Kf3 Rh3+ 40. Ke4 Ke6 41. Rxd4 cxd4 42. f7 Rd8 43. f8=Q Rxf8 44. Kxd4 Rxf4+ 45. Rxf4 Nxf4 46. Nf2 Rh5 47. Kxc4 Nd5 48. Nd3 Kd6 49. Kb3 Rh3 50. a3 b5 51. a4 Rg3 52. axb5 axb5 53. Ka2 Rg4 54. Kb3 Rc4 55. c3 Nf6 56. Nb4 Nd7 57. Nc2 Re4 58. Nd4 Kc5 59. Kc2 Rg4 60. Kb3 Re4 61. Kc2 Kb6 62. b4 Re1 63. Kd2 Re5 64. c4 bxc4 65. Kc3 Rh5 66. Kxc4 Rh2 67. Kd5 Kc7 68. Ne6+ Kb8 69. b5 Kc8 70. Kc4 Rh1 71. Kd5 Rh2 72. Kc4 Re2 73. Nd4 Ne5+ 74. Kd5 Re3 75. Nc2 Re2 76. Nd4 Re3 77. Nc2 Re2 78. Nd4 1/2-1/2
+
+
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "4"]
+[White "Stockfish 19 (Skill 20)"]
+[Black "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Result "1/2-1/2"]
+[Opening "Ruy Lopez (Morphy)"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O Bd6 6. d4 Bg4 7. dxe5 Bxf3 8. Qxf3 Bxe5 9. Qb3 Qh4 10. g3 Qxe4 11. Nc3 Bxc3 12. Qxb7 Rd8 13. bxc3 Nf6 14. Ba3 Kd7 15. Rfe1 Rb8 16. Qa7 Ra8 17. Rxe4 Rxa7 18. Re7+ Kc8 19. Rxf7 Ne4 20. Re1 Ng5 21. Rf5 h6 22. h4 Nh7 23. Rf7 Rg8 24. Kh2 Rb7 25. Kg2 a5 26. Rf5 a4 27. Ra5 Kb8 28. Re6 Ra7 29. Rae5 Kb7 30. Be7 Nf8 31. Bxf8 Rxf8 32. f4 Rd8 33. Kf3 Raa8 34. Re4 c5 35. R6e5 Rd2 36. Re2 Rxe2 37. Kxe2 Kc6 38. Re7 Rg8 39. Kf3 a3 40. f5 c4 41. Kg4 Kd6 42. Re6+ Kd7 43. Kh5 Re8 44. Rxe8 Kxe8 45. Kg6 Kf8 46. g4 c5 47. f6 gxf6 48. Kxf6 h5 49. g5 Ke8 50. Kg7 Ke7 51. g6 Ke6 52. Kh7 Kf5 53. g7 Kg4 54. g8=Q+ Kxh4 55. Kg6 Kg3 56. Kf7+ Kf2 57. Kg6 h4 58. Qe6 h3 59. Qxh3 Ke2 60. Qd7 Ke3 61. Qd5 Ke2 62. Kf6 Ke3 63. Kg6 Ke2 64. Kh6 Ke3 65. Kg6 1/2-1/2
+
+
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "5"]
+[White "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Black "Stockfish 19 (Skill 20)"]
+[Result "1/2-1/2"]
+[Opening "Sicilian Open"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bd3 g6 7. O-O Bg7 8. Be3 Ng4 9. Qc1 O-O 10. Rd1 Nxe3 11. Qxe3 Nc6 12. Nxc6 bxc6 13. Bc4 Rb8 14. Rab1 Qa5 15. h3 Qb4 16. Bb3 Qb6 17. Qxb6 Rxb6 18. a3 Bd7 19. Bc4 Rfb8 20. Na4 R6b7 21. b3 a5 22. Rd3 h5 23. Rbd1 h4 24. Nc5 dxc5 25. Rxd7 Bd4 26. Rxb7 Rxb7 27. Kf1 Kf8 28. Ke2 e6 29. f4 Ke7 30. e5 Ra7 31. a4 g5 32. fxg5 Bxe5 33. Kf3 Bg3 34. Kg4 Ra8 35. Be2 Rg8 36. Bf3 f5+ 37. Kh5 Bf4 38. Kxh4 Rxg5 39. g4 Rg8 40. g5 Rxg5 41. Bh5 Kf6 42. Rd3 Rg1 43. Be8 Rg8 44. Bh5 Rg2 45. Be8 Rg8 46. Bh5 c4 47. Rf3 Bd2 48. Rf1 Rg2 49. Bf3 Rg8 50. Bxc6 Rg7 51. bxc4 Be3 52. Be4 Bb6 53. Bf3 Be3 54. Be4 Rg5 55. Rf3 Bc5 56. Bc6 Rg8 57. Be8 Rxe8 58. Kg3 Rg8+ 59. Kh2 Ke7 60. h4 Rc8 61. h5 Bd6+ 62. Kh3 Rh8 63. Kh4 Be5 64. Rh3 Bf6+ 65. Kg3 e5 66. h6 Rh7 67. c5 Ke6 68. c6 Bd8 69. Rh5 Kf6 70. c4 Kg6 71. Rh1 Bc7 72. Kf3 e4+ 73. Ke3 Rxh6 74. Rxh6+ Kxh6 75. Kd4 Kg5 76. Ke3 Kh4 77. Kd4 Kg5 78. Ke3 Kh6 79. Kd4 f4 80. Kxe4 Kg6 81. c5 Kg5 82. Kf3 Kf5 83. Kf2 Ke5 84. Ke2 Kd5 85. Kd3 Kxc5 86. Ke4 Kc4 87. Kf3 Kb4 88. Ke4 Kxa4 89. Kd4 Kb3 90. Ke4 a4 91. Kf3 Ka3 92. Ke4 Ka2 93. Kd4 a3 94. Kd5 Kb2 95. Ke6 a2 96. Kd7 a1=Q 97. Kxc7 Qd1 98. Kb6 Qd4+ 99. Kb7 f3 100. c7 Qd5+ *
+
+
+[Event "Hidden Queen Bot Benchmark (v2-vs-sf-full-d6)"]
+[Site "Local CLI"]
+[Date "2026.12.23"]
+[Round "6"]
+[White "Stockfish 19 (Skill 20)"]
+[Black "HiddenQueen-Bot (v2-vs-sf-full-d6, d12)"]
+[Result "1-0"]
+[Opening "Sicilian Open"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 e5 5. Nb5 Nf6 6. Bg5 Be6 7. Bxf6 gxf6 8. Nd2 a6 9. Nc3 Rg8 10. Nc4 Nc6 11. Nd5 f5 12. exf5 Bxf5 13. c3 Be4 14. h4 Bxg2 15. Bxg2 Rxg2 16. Ncb6 Rb8 17. Qd3 Rg6 18. h5 Rg7 19. O-O-O Be7 20. a4 Bg5+ 21. Kb1 Ne7 22. f4 Nxd5 23. Nxd5 Bxf4 24. Rdf1 Bh6 25. Nf6+ Ke7 26. Qf5 Qc8 27. Nd5+ Kf8 28. Qf6 Qc5 29. Qe7+ Kg8 30. Nf6+ Kh8 31. Rd1 Qc6 32. Rhf1 Bg5 33. Rxd6 Bxf6 34. Qxf6 Qe4+ 35. Kc1 Qe3+ 36. Kc2 Qe2+ 37. Rd2 Qg4 38. b4 Qe4+ 39. Kb3 h6 40. Rg1 Rg8 41. Qxh6+ Qh7 42. Qf6 Qxh5 43. Rgg2 Qh7 44. Rh2 Rc8 45. Rxh7+ Kxh7 46. Qf5+ Kg8 47. Qxc8+ Kh7 48. Qf5+ Rg6 49. Qxf7+ Kh6 50. Rh2+ Kg5 51. Rg2+ Kh5 52. Qxg6+ Kh4 53. Rh2# 1-0
+
