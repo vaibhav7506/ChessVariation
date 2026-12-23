@@ -1,12 +1,25 @@
-import { getLegalMoves, tryApplyMove } from '../engine.js';
-import { getEffectiveEnPassantSquare, isInCheck } from '../position.js';
+import { getLegalMoves } from '../engine.js';
 import { formatUci } from '../san.js';
 import type { FullState, Move, Ruleset } from '../types.js';
-import { computePositionKey } from '../zobrist.js';
-import { evaluateBoard, MATERIAL_CP } from './eval.js';
+import { evaluateFast } from './eval.js';
+import {
+  CODE_TO_PROMO,
+  FastPosition,
+  FLAG_CASTLE_K,
+  FLAG_CASTLE_Q,
+  FLAG_HQ_REVEAL,
+  moveCaptured,
+  moveFlag,
+  moveFrom,
+  movePromo,
+  moveTo,
+} from './fastBoard.js';
+import { squareToAlgebraic } from '../coords.js';
 
 export const MATE_SCORE = 30_000;
+const MATE_BOUND = MATE_SCORE - 256;
 const INF = 1_000_000;
+const MAX_PLY = 64;
 
 export interface SearchOptions {
   readonly maxDepth: number;
@@ -31,253 +44,475 @@ export interface SearchResult {
   readonly rootScores: readonly ScoredMove[];
 }
 
-interface TTEntry {
-  readonly depth: number;
-  readonly score: number;
-  readonly flag: 'exact' | 'lower' | 'upper';
-  readonly bestMoveUci: string | null;
-}
+// Flat typed-array Transposition Table (262,144 entries, zero Map GC pressure).
+const TT_SIZE = 1 << 18;
+const TT_MASK = TT_SIZE - 1;
+const TT_NONE = 0;
+const TT_EXACT = 1;
+const TT_LOWER = 2;
+const TT_UPPER = 3;
 
-interface SearchContext {
+const CAPTURE_VALUE = [0, 100, 320, 330, 500, 900, 20000, 100, 320, 330, 500, 900, 20000] as const;
+
+interface SearchState {
+  readonly pos: FastPosition;
   nodes: number;
   deadline: number;
   timedOut: boolean;
   readonly shouldCancel: (() => boolean) | undefined;
-  readonly tt: Map<bigint, TTEntry>;
+
+  // Flat TT
+  readonly ttKeyLo: Uint32Array;
+  readonly ttKeyHi: Uint32Array;
+  readonly ttMove: Int32Array;
+  readonly ttScore: Int32Array;
+  readonly ttDepth: Int8Array;
+  readonly ttFlag: Uint8Array;
+
+  // Ordering heuristics
+  readonly killers0: Int32Array;
+  readonly killers1: Int32Array;
+  readonly history: Int32Array; // 2 * 64 * 64
+
+  // Pre-allocated per-ply move & score buffers (zero GC during recursion).
+  readonly moveBufs: Int32Array[];
+  readonly scoreBufs: Int32Array[];
 }
 
-function isAborted(ctx: SearchContext): boolean {
-  if (ctx.timedOut) {
-    return true;
-  }
-  if ((ctx.nodes & 255) === 0) {
-    if (ctx.shouldCancel?.() === true || Date.now() >= ctx.deadline) {
-      ctx.timedOut = true;
+const MODULE_TT_KEY_LO = new Uint32Array(TT_SIZE);
+const MODULE_TT_KEY_HI = new Uint32Array(TT_SIZE);
+const MODULE_TT_MOVE = new Int32Array(TT_SIZE);
+const MODULE_TT_SCORE = new Int32Array(TT_SIZE);
+const MODULE_TT_DEPTH = new Int8Array(TT_SIZE);
+const MODULE_TT_FLAG = new Uint8Array(TT_SIZE);
+const MODULE_KILLERS_0 = new Int32Array(MAX_PLY);
+const MODULE_KILLERS_1 = new Int32Array(MAX_PLY);
+const MODULE_HISTORY = new Int32Array(2 * 64 * 64);
+const MODULE_MOVE_BUFS = Array.from({ length: MAX_PLY }, () => new Int32Array(256));
+const MODULE_SCORE_BUFS = Array.from({ length: MAX_PLY }, () => new Int32Array(256));
+
+function createSearchState(
+  shouldCancel: (() => boolean) | undefined,
+  timeLimitMs: number,
+): SearchState {
+  MODULE_TT_FLAG.fill(0);
+  MODULE_KILLERS_0.fill(0);
+  MODULE_KILLERS_1.fill(0);
+  MODULE_HISTORY.fill(0);
+  return {
+    pos: new FastPosition(),
+    nodes: 0,
+    deadline: Date.now() + timeLimitMs,
+    timedOut: false,
+    shouldCancel,
+    ttKeyLo: MODULE_TT_KEY_LO,
+    ttKeyHi: MODULE_TT_KEY_HI,
+    ttMove: MODULE_TT_MOVE,
+    ttScore: MODULE_TT_SCORE,
+    ttDepth: MODULE_TT_DEPTH,
+    ttFlag: MODULE_TT_FLAG,
+    killers0: MODULE_KILLERS_0,
+    killers1: MODULE_KILLERS_1,
+    history: MODULE_HISTORY,
+    moveBufs: MODULE_MOVE_BUFS,
+    scoreBufs: MODULE_SCORE_BUFS,
+  };
+}
+
+function checkAbort(ss: SearchState): boolean {
+  if (ss.timedOut) return true;
+  if ((ss.nodes & 1023) === 0) {
+    if (ss.shouldCancel?.() === true || Date.now() >= ss.deadline) {
+      ss.timedOut = true;
       return true;
     }
   }
   return false;
 }
 
-function moveHeuristic(move: Move, ttBestUci: string | null): number {
-  if (ttBestUci !== null && formatUci(move) === ttBestUci) {
-    return 1_000_000;
-  }
-  let score = 0;
-  if (move.capturedRole !== undefined) {
-    // MVV-LVA (Most Valuable Victim - Least Valuable Aggressor)
-    score += 10_000 + MATERIAL_CP[move.capturedRole] * 16 - MATERIAL_CP[move.pieceRole];
-  }
-  if (move.promotion !== undefined) {
-    score += 8_000 + MATERIAL_CP[move.promotion];
-  }
-  if (move.variantMeta?.['hiddenQueenRevealMove'] === true) {
-    score += 500;
-  }
-  if (move.kind === 'castle-kingside' || move.kind === 'castle-queenside') {
-    score += 200;
-  }
+function toTTScore(score: number, ply: number): number {
+  if (score >= MATE_BOUND) return score + ply;
+  if (score <= -MATE_BOUND) return score - ply;
   return score;
 }
 
-function orderMoves(moves: readonly Move[], ttBestUci: string | null): Move[] {
-  return moves.slice().sort((a, b) => moveHeuristic(b, ttBestUci) - moveHeuristic(a, ttBestUci));
+function fromTTScore(score: number, ply: number): number {
+  if (score >= MATE_BOUND) return score - ply;
+  if (score <= -MATE_BOUND) return score + ply;
+  return score;
 }
 
-function stateHash(state: FullState): bigint {
-  const effEp = getEffectiveEnPassantSquare(
-    state.board,
-    state.turn,
-    state.enPassantSquare,
-  );
-  return computePositionKey(state.board, state.turn, state.castling, effEp);
+function scoreMoves(
+  ss: SearchState,
+  moves: Int32Array,
+  scores: Int32Array,
+  count: number,
+  ply: number,
+  ttBestMove: number,
+): void {
+  const cells = ss.pos.cells;
+  const turn = ss.pos.turn;
+  const k0 = ss.killers0[ply] ?? 0;
+  const k1 = ss.killers1[ply] ?? 0;
+  const histBase = turn * 4096;
+
+  for (let i = 0; i < count; i++) {
+    const m = moves[i] ?? 0;
+    if (m === ttBestMove && ttBestMove !== 0) {
+      scores[i] = 10_000_000;
+      continue;
+    }
+    const cap = moveCaptured(m);
+    const promo = movePromo(m);
+    const flag = moveFlag(m);
+    if (cap !== 0) {
+      const from = moveFrom(m);
+      const attacker = cells[from] ?? 0;
+      const vicVal = CAPTURE_VALUE[cap] ?? 0;
+      const attVal = CAPTURE_VALUE[attacker] ?? 0;
+      scores[i] = 1_000_000 + vicVal * 16 - attVal;
+    } else if (promo !== 0) {
+      scores[i] = 900_000 + (CAPTURE_VALUE[promo] ?? 0);
+    } else if (m === k0 && k0 !== 0) {
+      scores[i] = 800_000;
+    } else if (m === k1 && k1 !== 0) {
+      scores[i] = 750_000;
+    } else if (flag === FLAG_HQ_REVEAL) {
+      scores[i] = 500_000;
+    } else if (flag === FLAG_CASTLE_K || flag === FLAG_CASTLE_Q) {
+      scores[i] = 200_000;
+    } else {
+      const from = moveFrom(m);
+      const to = moveTo(m);
+      scores[i] = ss.history[histBase + from * 64 + to] ?? 0;
+    }
+  }
 }
 
-function quiescence<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>(
-  state: FullState<TVariantState, TPublicVariant>,
-  ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
+function pickNextMove(
+  moves: Int32Array,
+  scores: Int32Array,
+  start: number,
+  count: number,
+): number {
+  let bestIdx = start;
+  let bestScore = scores[start] ?? -INF;
+  for (let i = start + 1; i < count; i++) {
+    const s = scores[i] ?? -INF;
+    if (s > bestScore) {
+      bestScore = s;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx !== start) {
+    const tmpM = moves[start] ?? 0;
+    moves[start] = moves[bestIdx] ?? 0;
+    moves[bestIdx] = tmpM;
+    const tmpS = scores[start] ?? 0;
+    scores[start] = scores[bestIdx] ?? 0;
+    scores[bestIdx] = tmpS;
+  }
+  return moves[start] ?? 0;
+}
+
+function packedToUci(m: number): string {
+  const from = moveFrom(m);
+  const to = moveTo(m);
+  const promo = CODE_TO_PROMO[movePromo(m)];
+  return `${squareToAlgebraic(from)}${squareToAlgebraic(to)}${promo ?? ''}`;
+}
+
+function quiescence(
+  ss: SearchState,
   alpha: number,
   beta: number,
   ply: number,
   qDepthLeft: number,
-  ctx: SearchContext,
 ): number {
-  ctx.nodes++;
-  if (isAborted(ctx)) {
-    return evaluateBoard(state.board, state.turn);
-  }
-
-  if (state.status.status !== 'ongoing') {
-    if (state.status.status === 'checkmate') {
-      return -(MATE_SCORE - ply);
-    }
+  ss.nodes++;
+  if (checkAbort(ss)) {
     return 0;
   }
-
-  const standPat = evaluateBoard(state.board, state.turn);
-  if (standPat >= beta) {
-    return beta;
+  if (ply >= MAX_PLY - 1) {
+    return evaluateFast(ss.pos.cells, ss.pos.turn, ss.pos.wKingSq, ss.pos.bKingSq);
   }
+
+  const inCheck = ss.pos.isInCheck(ss.pos.turn);
   let localAlpha = alpha;
-  if (standPat > localAlpha) {
-    localAlpha = standPat;
-  }
-  if (qDepthLeft <= 0) {
-    return standPat;
-  }
+  let standPat = -INF;
 
-  const legal = getLegalMoves(state, ruleset);
-  const tactical = orderMoves(
-    legal.filter(
-      (m) =>
-        m.capturedPieceId !== undefined ||
-        m.kind === 'promotion' ||
-        isInCheck(state.board, state.turn),
-    ),
-    null,
-  );
-
-  for (const move of tactical) {
-    const applied = tryApplyMove(state, move, ruleset);
-    if (!applied.ok) {
-      continue;
-    }
-    const score = -quiescence(
-      applied.state,
-      ruleset,
-      -beta,
-      -localAlpha,
-      ply + 1,
-      qDepthLeft - 1,
-      ctx,
-    );
-    if (ctx.timedOut) {
-      return localAlpha;
-    }
-    if (score >= beta) {
+  if (!inCheck) {
+    standPat = evaluateFast(ss.pos.cells, ss.pos.turn, ss.pos.wKingSq, ss.pos.bKingSq);
+    if (standPat >= beta) {
       return beta;
     }
-    if (score > localAlpha) {
-      localAlpha = score;
+    if (standPat > localAlpha) {
+      localAlpha = standPat;
+    }
+    if (qDepthLeft <= 0) {
+      return standPat;
     }
   }
 
+  const moves = ss.moveBufs[ply] ?? new Int32Array(256);
+  const scores = ss.scoreBufs[ply] ?? new Int32Array(256);
+  const count = ss.pos.generatePseudoMoves(moves, !inCheck);
+  scoreMoves(ss, moves, scores, count, ply, 0);
+
+  let legalCount = 0;
+  const DELTA = 1050;
+
+  for (let i = 0; i < count; i++) {
+    const m = pickNextMove(moves, scores, i, count);
+
+    // Delta pruning on non-check non-promotion captures.
+    if (!inCheck && movePromo(m) === 0) {
+      const capVal = CAPTURE_VALUE[moveCaptured(m)] ?? 0;
+      if (standPat + capVal + DELTA < localAlpha) {
+        continue;
+      }
+    }
+
+    if (!ss.pos.makeMove(m)) {
+      continue;
+    }
+    legalCount++;
+    const score = -quiescence(ss, -beta, -localAlpha, ply + 1, qDepthLeft - 1);
+    ss.pos.unmakeMove(m);
+
+    if (ss.timedOut) return localAlpha;
+    if (score >= beta) return beta;
+    if (score > localAlpha) localAlpha = score;
+  }
+
+  if (inCheck && legalCount === 0) {
+    return -(MATE_SCORE - ply);
+  }
   return localAlpha;
 }
 
-function negamax<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>(
-  state: FullState<TVariantState, TPublicVariant>,
-  ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
+function negamax(
+  ss: SearchState,
   depth: number,
   alpha: number,
   beta: number,
   ply: number,
-  ctx: SearchContext,
+  allowNull: boolean,
 ): number {
-  ctx.nodes++;
-  if (isAborted(ctx)) {
-    return evaluateBoard(state.board, state.turn);
-  }
+  const pos = ss.pos;
+  const isPv = beta - alpha > 1;
 
-  if (state.status.status !== 'ongoing') {
-    if (state.status.status === 'checkmate') {
-      return -(MATE_SCORE - ply);
-    }
+  if (ply > 0 && (pos.halfMove >= 100 || pos.isRepetition())) {
     return 0;
   }
 
-  if (depth <= 0) {
-    return quiescence(state, ruleset, alpha, beta, ply, 3, ctx);
+  const inCheck = pos.isInCheck(pos.turn);
+  // Check extension (keeps tactical mates accurate without horizon blindness).
+  let searchDepth = depth;
+  if (inCheck && ply < MAX_PLY - 4) {
+    searchDepth++;
   }
 
-  const key = stateHash(state);
-  const origAlpha = alpha;
-  const cached = ctx.tt.get(key);
-  let ttBestUci: string | null = null;
-  if (cached !== undefined) {
-    ttBestUci = cached.bestMoveUci;
-    if (cached.depth >= depth) {
-      if (cached.flag === 'exact') {
-        return cached.score;
-      }
-      if (cached.flag === 'lower' && cached.score > alpha) {
-        alpha = cached.score;
-      } else if (cached.flag === 'upper' && cached.score < beta) {
-        beta = cached.score;
-      }
-      if (alpha >= beta) {
-        return cached.score;
+  if (searchDepth <= 0 || ply >= MAX_PLY - 2) {
+    return quiescence(ss, alpha, beta, ply, 6);
+  }
+
+  ss.nodes++;
+  if (checkAbort(ss)) {
+    return 0;
+  }
+
+  // Transposition Table probe
+  const ttIdx = pos.hLo & TT_MASK;
+  let ttBestMove = 0;
+  const hit =
+    ss.ttFlag[ttIdx] !== TT_NONE &&
+    ss.ttKeyLo[ttIdx] === pos.hLo &&
+    ss.ttKeyHi[ttIdx] === pos.hHi;
+
+  if (hit) {
+    ttBestMove = ss.ttMove[ttIdx] ?? 0;
+    if (!isPv && (ss.ttDepth[ttIdx] ?? -1) >= searchDepth) {
+      const ttScore = fromTTScore(ss.ttScore[ttIdx] ?? 0, ply);
+      const flag = ss.ttFlag[ttIdx] ?? TT_NONE;
+      if (flag === TT_EXACT) return ttScore;
+      if (flag === TT_LOWER && ttScore >= beta) return ttScore;
+      if (flag === TT_UPPER && ttScore <= alpha) return ttScore;
+    }
+  }
+
+  const hasHiddenSecrets = pos.wSecretSq >= 0 || pos.bSecretSq >= 0;
+  if (!inCheck && !isPv) {
+    const staticEval = evaluateFast(pos.cells, pos.turn, pos.wKingSq, pos.bKingSq);
+
+    // Reverse Futility Pruning (static null move) at shallow depths.
+    if (searchDepth <= 3 && staticEval - 85 * searchDepth >= beta && Math.abs(beta) < MATE_BOUND) {
+      return staticEval;
+    }
+
+    // Null-Move Pruning (guarded against checks, pawn endgames, and active hidden queens).
+    if (
+      allowNull &&
+      !hasHiddenSecrets &&
+      searchDepth >= 3 &&
+      pos.nonPawnCount > 0 &&
+      staticEval >= beta &&
+      Math.abs(beta) < MATE_BOUND
+    ) {
+      const r = searchDepth >= 6 ? 3 : 2;
+      pos.makeNullMove();
+      const nullScore = -negamax(ss, searchDepth - 1 - r, -beta, -beta + 1, ply + 1, false);
+      pos.unmakeNullMove();
+      if (ss.timedOut) return 0;
+      if (nullScore >= beta) {
+        return nullScore >= MATE_BOUND ? beta : nullScore;
       }
     }
   }
 
-  const legal = orderMoves(getLegalMoves(state, ruleset), ttBestUci);
-  if (legal.length === 0) {
-    return isInCheck(state.board, state.turn) ? -(MATE_SCORE - ply) : 0;
-  }
+  const moves = ss.moveBufs[ply] ?? new Int32Array(256);
+  const scores = ss.scoreBufs[ply] ?? new Int32Array(256);
+  const count = pos.generatePseudoMoves(moves, false);
+  scoreMoves(ss, moves, scores, count, ply, ttBestMove);
 
+  const origAlpha = alpha;
+  let localAlpha = alpha;
   let bestScore = -INF;
-  let bestUci: string | null = null;
+  let bestMove = 0;
+  let legalCount = 0;
 
-  for (const move of legal) {
-    const applied = tryApplyMove(state, move, ruleset);
-    if (!applied.ok) {
+  const mover = pos.turn;
+  for (let i = 0; i < count; i++) {
+    const m = pickNextMove(moves, scores, i, count);
+    const isCapture = moveCaptured(m) !== 0;
+    const isPromo = movePromo(m) !== 0;
+    const isHqReveal = moveFlag(m) === FLAG_HQ_REVEAL;
+    const isQuiet = !isCapture && !isPromo && !isHqReveal;
+
+    if (!pos.makeMove(m)) {
       continue;
     }
-    const score = -negamax(
-      applied.state,
-      ruleset,
-      depth - 1,
-      -beta,
-      -alpha,
-      ply + 1,
-      ctx,
-    );
-    if (ctx.timedOut) {
-      return bestScore === -INF ? evaluateBoard(state.board, state.turn) : bestScore;
+    legalCount++;
+
+    const givesCheck = pos.isInCheck(pos.turn);
+    let score: number;
+
+    if (legalCount === 1) {
+      score = -negamax(ss, searchDepth - 1, -beta, -localAlpha, ply + 1, true);
+    } else {
+      // Late Move Reductions (LMR) on quiet non-checking late moves.
+      let reduction = 0;
+      if (searchDepth >= 3 && legalCount >= 4 && isQuiet && !inCheck && !givesCheck) {
+        reduction = legalCount >= 10 && searchDepth >= 5 ? 2 : 1;
+      }
+
+      // Principal Variation Search (zero-window scout).
+      score = -negamax(
+        ss,
+        searchDepth - 1 - reduction,
+        -localAlpha - 1,
+        -localAlpha,
+        ply + 1,
+        true,
+      );
+
+      if (!ss.timedOut && score > localAlpha && reduction > 0) {
+        score = -negamax(ss, searchDepth - 1, -localAlpha - 1, -localAlpha, ply + 1, true);
+      }
+
+      if (!ss.timedOut && score > localAlpha && score < beta) {
+        score = -negamax(ss, searchDepth - 1, -beta, -localAlpha, ply + 1, true);
+      }
     }
+
+    pos.unmakeMove(m);
+    if (ss.timedOut) return 0;
+
     if (score > bestScore) {
       bestScore = score;
-      bestUci = formatUci(move);
+      bestMove = m;
     }
-    if (score > alpha) {
-      alpha = score;
-    }
-    if (alpha >= beta) {
-      break;
+
+    if (score > localAlpha) {
+      localAlpha = score;
+      if (localAlpha >= beta) {
+        // Record killer & history heuristics on quiet beta cutoffs.
+        if (isQuiet) {
+          const prevK0 = ss.killers0[ply] ?? 0;
+          if (prevK0 !== m) {
+            ss.killers1[ply] = prevK0;
+            ss.killers0[ply] = m;
+          }
+          const hIdx = mover * 4096 + moveFrom(m) * 64 + moveTo(m);
+          const curH = ss.history[hIdx] ?? 0;
+          const bonus = searchDepth * searchDepth;
+          ss.history[hIdx] = Math.min(200_000, curH + bonus);
+        }
+        break;
+      }
     }
   }
 
-  const flag: TTEntry['flag'] =
-    bestScore <= origAlpha ? 'upper' : bestScore >= beta ? 'lower' : 'exact';
-  ctx.tt.set(key, { depth, score: bestScore, flag, bestMoveUci: bestUci });
+  if (legalCount === 0) {
+    return inCheck ? -(MATE_SCORE - ply) : 0;
+  }
+
+  // Store in Transposition Table (always-replace or deeper/exact preference).
+  if (!hit || searchDepth >= (ss.ttDepth[ttIdx] ?? -1)) {
+    const flag =
+      bestScore <= origAlpha ? TT_UPPER : bestScore >= beta ? TT_LOWER : TT_EXACT;
+    ss.ttKeyLo[ttIdx] = pos.hLo;
+    ss.ttKeyHi[ttIdx] = pos.hHi;
+    ss.ttMove[ttIdx] = bestMove;
+    ss.ttScore[ttIdx] = toTTScore(bestScore, ply);
+    ss.ttDepth[ttIdx] = searchDepth;
+    ss.ttFlag[ttIdx] = flag;
+  }
 
   return bestScore;
 }
 
-function extractPv(
-  state: FullState,
-  tt: Map<bigint, TTEntry>,
-  maxLen: number,
-): string[] {
+function extractPv(ss: SearchState, rootMove: number, maxLen: number): string[] {
   const pv: string[] = [];
-  const seen = new Set<bigint>();
-  const key = stateHash(state);
+  if (rootMove === 0) return pv;
+  const pos = ss.pos;
+  const applied: number[] = [];
+  let curMove = rootMove;
+
   for (let i = 0; i < maxLen; i++) {
-    if (seen.has(key)) break;
-    seen.add(key);
-    const entry = tt.get(key);
-    if (entry?.bestMoveUci === null || entry?.bestMoveUci === undefined) {
+    if (curMove === 0) break;
+    if (!pos.makeMove(curMove)) break;
+    applied.push(curMove);
+    pv.push(packedToUci(curMove));
+
+    const ttIdx = pos.hLo & TT_MASK;
+    if (
+      ss.ttFlag[ttIdx] !== TT_NONE &&
+      ss.ttKeyLo[ttIdx] === pos.hLo &&
+      ss.ttKeyHi[ttIdx] === pos.hHi
+    ) {
+      curMove = ss.ttMove[ttIdx] ?? 0;
+    } else {
       break;
     }
-    pv.push(entry.bestMoveUci);
-    break;
+  }
+
+  for (let i = applied.length - 1; i >= 0; i--) {
+    const m = applied[i];
+    if (m !== undefined) pos.unmakeMove(m);
   }
   return pv;
 }
 
 /**
- * Iterative-deepening negamax alpha-beta search with quiescence and TT.
+ * Iterative-deepening PVS alpha-beta search with:
+ * - Zero-allocation make/unmake internal board (`FastPosition`)
+ * - Split 32-bit Zobrist hashing & flat typed-array Transposition Table
+ * - Aspiration windows, Null-Move Pruning, Reverse Futility Pruning, LMR, Check Extensions
+ * - MVV-LVA, Killer Moves, and History Heuristic move ordering
+ * - Tapered MG/EG evaluation with mobility, passed pawns, bishop pair, rook files, king shield
+ * - Native Hidden Queen awareness (hidden secret pawn counts as queen for check/king safety)
+ *
  * Returns scores from the side-to-move's perspective in centipawns.
  */
 export function searchBestMove<
@@ -293,8 +528,7 @@ export function searchBestMove<
   const legal = getLegalMoves(state, ruleset);
   const firstLegal = legal[0];
   if (firstLegal === undefined || state.status.status !== 'ongoing') {
-    const terminalScore =
-      state.status.status === 'checkmate' ? -MATE_SCORE : 0;
+    const terminalScore = state.status.status === 'checkmate' ? -MATE_SCORE : 0;
     return {
       bestMove: null,
       bestMoveUci: null,
@@ -307,91 +541,155 @@ export function searchBestMove<
     };
   }
 
-  const timeLimitMs = options.timeLimitMs ?? 1500;
-  const ctx: SearchContext = {
-    nodes: 0,
-    deadline: Date.now() + timeLimitMs,
-    timedOut: false,
-    shouldCancel: options.shouldCancel,
-    tt: new Map<bigint, TTEntry>(),
-  };
+  const legalByUci = new Map<string, Move>();
+  for (const m of legal) {
+    legalByUci.set(formatUci(m), m);
+  }
 
-  let bestMove: Move = firstLegal;
-  let bestScore = evaluateBoard(state.board, state.turn);
+  const timeLimitMs = options.timeLimitMs ?? 1500;
+  const maxDepth = Math.min(MAX_PLY - 4, Math.max(1, options.maxDepth));
+  const ss = createSearchState(options.shouldCancel, timeLimitMs);
+  ss.pos.loadFromFullState(state, ruleset.id === 'hidden-queen');
+
+  const rootMoves = ss.moveBufs[0] ?? new Int32Array(256);
+  const rootScoresBuf = ss.scoreBufs[0] ?? new Int32Array(256);
+  const rootCount = ss.pos.generatePseudoMoves(rootMoves, false);
+
+  let bestMoveObj: Move = firstLegal;
+  let bestPacked = 0;
+  let bestScore = evaluateFast(
+    ss.pos.cells,
+    ss.pos.turn,
+    ss.pos.wKingSq,
+    ss.pos.bKingSq,
+  );
   let completedDepth = 0;
   let rootScores: ScoredMove[] = [];
 
-  for (let depth = 1; depth <= options.maxDepth; depth++) {
-    const ordered = orderMoves(legal, formatUci(bestMove));
-    let iterBestMove: Move = ordered[0] ?? bestMove;
-    let iterBestScore = -INF;
-    let alpha = -INF;
-    const beta = INF;
-    const iterScores: ScoredMove[] = [];
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    scoreMoves(ss, rootMoves, rootScoresBuf, rootCount, 0, bestPacked);
 
-    for (const move of ordered) {
-      const applied = tryApplyMove(state, move, ruleset);
-      if (!applied.ok) {
-        continue;
-      }
-      const score = -negamax(
-        applied.state,
-        ruleset,
-        depth - 1,
-        -beta,
-        -alpha,
-        1,
-        ctx,
-      );
-      if (ctx.timedOut) {
-        break;
-      }
-      const uci = formatUci(move);
-      iterScores.push({ move, uci, scoreCp: score });
-      if (score > iterBestScore) {
-        iterBestScore = score;
-        iterBestMove = move;
-      }
-      if (score > alpha) {
-        alpha = score;
-      }
+    let alpha = -INF;
+    let beta = INF;
+    let window = 45;
+    if (depth >= 4 && Math.abs(bestScore) < MATE_BOUND) {
+      alpha = bestScore - window;
+      beta = bestScore + window;
     }
 
-    if (ctx.timedOut) {
-      // Keep the best completed iteration result (or fallback to depth-1 partial).
-      if (completedDepth === 0 && iterScores.length > 0) {
-        bestMove = iterBestMove;
-        bestScore = iterBestScore;
-        rootScores = iterScores.sort((a, b) => b.scoreCp - a.scoreCp);
+    let iterCompleted = false;
+    let iterBestPacked = bestPacked;
+    let iterBestScore = -INF;
+    let iterScored: ScoredMove[] = [];
+
+    // Aspiration retry loop
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let localAlpha = alpha;
+      let localBestPacked = 0;
+      let localBestScore = -INF;
+      const scoresList: ScoredMove[] = [];
+      let legalIdx = 0;
+
+      // Copy root move order so aspiration re-searches stay consistent
+      const orderedCount = rootCount;
+      for (let i = 0; i < orderedCount; i++) {
+        const m = pickNextMove(rootMoves, rootScoresBuf, i, orderedCount);
+        const uci = packedToUci(m);
+        const moveObj = legalByUci.get(uci);
+        if (moveObj === undefined) {
+          continue;
+        }
+        if (!ss.pos.makeMove(m)) {
+          continue;
+        }
+        legalIdx++;
+
+        let score: number;
+        if (legalIdx === 1) {
+          score = -negamax(ss, depth - 1, -beta, -localAlpha, 1, true);
+        } else {
+          score = -negamax(ss, depth - 1, -localAlpha - 1, -localAlpha, 1, true);
+          if (!ss.timedOut && score > localAlpha && score < beta) {
+            score = -negamax(ss, depth - 1, -beta, -localAlpha, 1, true);
+          }
+        }
+
+        ss.pos.unmakeMove(m);
+        if (ss.timedOut) {
+          break;
+        }
+
+        scoresList.push({ move: moveObj, uci, scoreCp: score });
+        if (score > localBestScore) {
+          localBestScore = score;
+          localBestPacked = m;
+        }
+        if (score > localAlpha) {
+          localAlpha = score;
+        }
       }
+
+      if (ss.timedOut) {
+        if (completedDepth === 0 && scoresList.length > 0 && localBestPacked !== 0) {
+          bestPacked = localBestPacked;
+          bestScore = localBestScore;
+          bestMoveObj = legalByUci.get(packedToUci(localBestPacked)) ?? bestMoveObj;
+          rootScores = scoresList.sort((a, b) => b.scoreCp - a.scoreCp);
+        }
+        break;
+      }
+
+      // Check aspiration bounds
+      if (localBestScore <= alpha && alpha > -INF / 2) {
+        window *= 3;
+        alpha = attempt >= 2 ? -INF : Math.max(-INF, bestScore - window);
+        scoreMoves(ss, rootMoves, rootScoresBuf, rootCount, 0, localBestPacked || bestPacked);
+        continue;
+      }
+      if (localBestScore >= beta && beta < INF / 2) {
+        window *= 3;
+        beta = attempt >= 2 ? INF : Math.min(INF, bestScore + window);
+        scoreMoves(ss, rootMoves, rootScoresBuf, rootCount, 0, localBestPacked || bestPacked);
+        continue;
+      }
+
+      iterCompleted = true;
+      iterBestPacked = localBestPacked;
+      iterBestScore = localBestScore;
+      iterScored = scoresList;
       break;
     }
 
-    bestMove = iterBestMove;
+    if (ss.timedOut || !iterCompleted || iterBestPacked === 0) {
+      break;
+    }
+
+    bestPacked = iterBestPacked;
     bestScore = iterBestScore;
+    bestMoveObj = legalByUci.get(packedToUci(bestPacked)) ?? bestMoveObj;
     completedDepth = depth;
-    rootScores = iterScores.sort((a, b) => b.scoreCp - a.scoreCp);
+    rootScores = iterScored.sort((a, b) => b.scoreCp - a.scoreCp);
 
     // Stop early on forced mate found.
-    if (Math.abs(bestScore) >= MATE_SCORE - 50) {
+    if (Math.abs(bestScore) >= MATE_BOUND) {
       break;
     }
   }
 
-  const bestUci = formatUci(bestMove);
-  const pv = extractPv(state, ctx.tt, 1);
+  const bestUci = formatUci(bestMoveObj);
+  const pv = extractPv(ss, bestPacked, 8);
   if (pv.length === 0) {
     pv.push(bestUci);
   }
 
   return {
-    bestMove,
+    bestMove: bestMoveObj,
     bestMoveUci: bestUci,
     scoreCp: bestScore,
     depth: completedDepth,
-    nodes: ctx.nodes,
+    nodes: ss.nodes,
     pv,
-    timedOut: ctx.timedOut,
+    timedOut: ss.timedOut,
     rootScores,
   };
 }

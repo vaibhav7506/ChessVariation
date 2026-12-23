@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "npm run dev -w @hidden-queen/web",
     "dev:server": "npm run dev -w @hidden-queen/server",
+    "benchmarks": "node scripts/serve-benchmarks.mjs",
     "typecheck": "tsc -p packages/engine/tsconfig.json --noEmit && tsc -p packages/engine/tsconfig.test.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.test.json --noEmit && tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/server/tsconfig.test.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

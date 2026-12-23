@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hidden Queen — Bot Benchmark Archive</title>
+  <style>
+    :root {
+      --bg: #f2f0eb;
+      --surface: #faf9f6;
+      --well: #e8e5dd;
+      --border: #d8d4ca;
+      --border-strong: #aaa396;
+      --ink: #181a1d;
+      --muted: #5c6168;
+      --accent: #b4691e;
+      --accent-soft: #f5ebdf;
+      --accent-border: #d9a773;
+      --win-ink: #1f5c4b;
+      --win-bg: #e6f0ea;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      padding: 20px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      margin: 0 0 4px;
+      font-family: ui-serif, Georgia, serif;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+    header p { margin: 0; color: var(--muted); font-size: 14px; }
+    main {
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 20px 40px;
+    }
+    h2 {
+      margin: 24px 0 10px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      box-shadow: 0 2px 6px rgba(24,26,29,0.05);
+    }
+    .card--v2 {
+      border-color: var(--accent-border);
+      box-shadow: inset 0 3px 0 var(--accent), 0 2px 6px rgba(24,26,29,0.05);
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      margin: 0;
+      font-family: ui-serif, Georgia, serif;
+      font-size: 18px;
+    }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid var(--border-strong);
+      background: var(--well);
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .badge--accent {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge--win {
+      border-color: #9cc2ac;
+      background: var(--win-bg);
+      color: var(--win-ink);
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      text-align: center;
+    }
+    .stat-label {
+      display: block;
+      font-size: 10px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .stat-val {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .meta {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .btn {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 7px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--well); }
+    .btn-primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--surface);
+    }
+    .btn-primary:hover { background: var(--accent); border-color: var(--accent); }
+    .note {
+      margin-top: 24px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+      background: var(--surface);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .note strong { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Hidden Queen — Bot Benchmark Archive</h1>
+    <p>Local-only replay archive for <strong>426 benchmark games</strong> against external Stockfish 19 (never deployed, zero GPLv3 in the app).</p>
+  </header>
+  <main>
+    <h2>Upgraded Engine (v2 — FastPosition + PVS/NMP/LMR + Tapered MG/EG Eval)</h2>
+    <div class="grid">
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">v2 Hard vs SF 19 (2150)</h3>
+          <span class="badge badge--accent">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">69/18/13</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">78.0%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">8.11</span></div>
+        </div>
+        <p class="meta">1.5s budget (1340 ms/move) vs Stockfish 19 <span class="mono">UCI_Elo 2150</span> (250 ms/move). Estimate: <strong class="mono">~2370 Elo</strong> (2296–2467 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="v2-hard-vs-sf2150-viewer.html">Watch games</a>
+          <a class="btn" href="v2-hard-vs-sf2150.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">v2 Hard vs SF 19 (2400)</h3>
+          <span class="badge badge--accent">20 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">10/9/1</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">72.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">8.46</span></div>
+        </div>
+        <p class="meta">1.5s budget (1713 ms/move) vs Stockfish 19 <span class="mono">UCI_Elo 2400</span> (500 ms/move). Estimate: <strong class="mono">~2568 Elo</strong> (2420–2826 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="v2-check-sf2400-viewer.html">Watch games</a>
+          <a class="btn" href="v2-check-sf2400.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">v2 Hard vs Full SF 19 (d6)</h3>
+          <span class="badge badge--win">6 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">0/5/1</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">41.7%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">9.65</span></div>
+        </div>
+        <p class="meta">1.5s budget (1231 ms/move) vs unhandicapped Stockfish 19 (<span class="mono">Skill 20</span>, 109 MiB NNUE, <span class="mono">depth 6</span>).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="v2-vs-sf-full-d6-viewer.html">Watch games</a>
+          <a class="btn" href="v2-vs-sf-full-d6.pgn">PGN</a>
+        </div>
+      </article>
+    </div>
+
+    <h2>Baseline Engine (v1 — Cloning Search + Material/PST)</h2>
+    <div class="grid">
+      <article class="card">
+        <div class="card-head">
+          <h3 class="card-title">v1 Hard vs SF 19 (1450)</h3>
+          <span class="badge">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">50/13/37</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">56.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">2.79</span></div>
+        </div>
+        <p class="meta">d3 / 1500 ms (641 ms/move) vs <span class="mono">UCI_Elo 1450</span> (250 ms/move). Estimate: <strong class="mono">~1495 Elo</strong> (1428–1567 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="hard-vs-sf1450-viewer.html">Watch games</a>
+          <a class="btn" href="hard-vs-sf1450.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h3 class="card-title">v1 Medium vs SF 19 (1320)</h3>
+          <span class="badge">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">56/9/35</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">60.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">1.96</span></div>
+        </div>
+        <p class="meta">d2 / 1000 ms (137 ms/move) vs <span class="mono">UCI_Elo 1320</span> (200 ms/move). Estimate: <strong class="mono">~1394 Elo</strong> (1326–1468 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="medium-vs-sf1320-viewer.html">Watch games</a>
+          <a class="btn" href="medium-vs-sf1320.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h3 class="card-title">v1 Easy vs SF 19 (1320)</h3>
+          <span class="badge">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">34/6/60</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">37.0%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">1.00</span></div>
+        </div>
+        <p class="meta">d1 / 400 ms (21 ms/move) vs <span class="mono">UCI_Elo 1320</span> (200 ms/move). Estimate: <strong class="mono">~1228 Elo</strong> (1152–1295 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="easy-vs-sf1320-viewer.html">Watch games</a>
+          <a class="btn" href="easy-vs-sf1320.pgn">PGN</a>
+        </div>
+      </article>
+    </div>
+
+    <div class="note">
+      <strong>Re-open anytime:</strong> Run <span class="mono">npm run benchmarks</span> from the repo root and visit <span class="mono">http://localhost:3000</span>. These files live in <span class="mono">docs/benchmarks/</span> and are excluded from the Vercel production build (<span class="mono">apps/web/dist</span>).
+    </div>
+  </main>
+</body>
+</html>

@@ -152,7 +152,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['*.config.{js,ts}', 'eslint.config.js', 'apps/web/vite.config.ts', 'e2e/**/*.ts'],
+    files: ['*.config.{js,ts}', 'eslint.config.js', 'apps/web/vite.config.ts', 'e2e/**/*.ts', 'scripts/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       globals: {

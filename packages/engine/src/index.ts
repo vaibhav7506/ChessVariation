@@ -73,9 +73,11 @@ export {
   averageAccuracy,
   classifyMoveByWinProbLoss,
   cpToWinProb,
+  eloTierLabel,
+  estimateSingleGameElo,
   moveAccuracyFromLoss,
 } from './search/winProb.js';
-export type { MoveClassification } from './search/winProb.js';
+export type { EloEstimateResult, MoveClassification } from './search/winProb.js';
 export { formatSan, formatSanBase, formatUci, matchSanMove } from './san.js';
 export {
   asPieceId,

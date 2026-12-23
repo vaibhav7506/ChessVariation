@@ -8,6 +8,7 @@ import {
   classifyMoveByWinProbLoss,
   cpToWinProb,
   createGame,
+  estimateSingleGameElo,
   getCandidateEnemyPawns,
   hiddenQueenRuleset,
   pickBotSecretPawn,
@@ -105,6 +106,50 @@ describe('win-probability, accuracy, and game review', () => {
     expect(classifyMoveByWinProbLoss(25, false)).toBe('blunder');
     expect(averageAccuracy([0, 0, 0])).toBe(100);
     expect(averageAccuracy([30, 25])).toBeLessThan(60);
+  });
+
+  it('estimates single-game Elo with range and minimum-moves guard', () => {
+    const tooShort = estimateSingleGameElo({
+      moves: [{ color: 'w', evalAfterWhiteCp: 30, winProbLoss: 0 }],
+      playerColor: 'w',
+      outcome: 'win',
+      opponentElo: 1800,
+    });
+    expect(tooShort.sufficientMoves).toBe(false);
+    expect(tooShort.elo).toBeNull();
+
+    const strongMoves: { color: 'w' | 'b'; evalAfterWhiteCp: number; winProbLoss: number }[] =
+      Array.from({ length: 24 }, (_, idx) => ({
+        color: idx % 2 === 0 ? 'w' : 'b',
+        evalAfterWhiteCp: 25 + idx * 10,
+        winProbLoss: 0.5,
+      }));
+    const weakMoves: { color: 'w' | 'b'; evalAfterWhiteCp: number; winProbLoss: number }[] =
+      Array.from({ length: 24 }, (_, idx) => ({
+        color: idx % 2 === 0 ? 'w' : 'b',
+        evalAfterWhiteCp: idx % 2 === 0 ? -150 * Math.ceil((idx + 1) / 2) : -150 * Math.ceil(idx / 2),
+        winProbLoss: 18,
+      }));
+
+    const strongEst = estimateSingleGameElo({
+      moves: strongMoves,
+      playerColor: 'w',
+      outcome: 'win',
+      opponentElo: 1800,
+    });
+    const weakEst = estimateSingleGameElo({
+      moves: weakMoves,
+      playerColor: 'w',
+      outcome: 'loss',
+      opponentElo: 1800,
+    });
+
+    expect(strongEst.sufficientMoves).toBe(true);
+    expect(weakEst.sufficientMoves).toBe(true);
+    expect(strongEst.elo ?? 0).toBeGreaterThan((weakEst.elo ?? 0) + 500);
+    expect(strongEst.low ?? 0).toBeLessThan(strongEst.elo ?? 0);
+    expect(strongEst.high ?? 0).toBeGreaterThan(strongEst.elo ?? 0);
+    expect(strongEst.tier).not.toBeNull();
   });
 
   it('reviews a standard game with eval curve, accuracy, and depth', () => {

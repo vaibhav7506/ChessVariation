@@ -93,11 +93,36 @@ Verified in `packages/engine/tests/perft.test.ts` (plus a regression test in `hi
 
 Both run off the main thread in `apps/web/src/workers/engineWorker.ts` (`~29 kB` compiled worker bundle) with hard-terminate cancellation:
 
-- **Search**: iterative-deepening negamax alpha-beta with MVV-LVA & TT move ordering, quiescence search, Zobrist transposition table, material + piece-square table evaluation (hidden pawns score `1`, revealed queens score `9`).
+- **Search**: zero-allocation make/unmake internal board (`FastPosition`, `Int8Array(64)`, packed 32-bit moves, split 32-bit Zobrist hashing, flat typed-array transposition table), iterative deepening with **aspiration windows**, **PVS**, **null-move pruning**, **reverse futility pruning**, **late move reductions (LMR)**, **check extensions**, **MVV-LVA + killer + history** move ordering, and **6-ply quiescence** with delta pruning. Hits **~255k–373k nodes/sec** and **depth 8–10** in 1.5s in pure TypeScript with native **Hidden Queen** check/reveal tracking.
+- **Evaluation**: PeSTO-inspired **tapered middlegame/endgame** piece values and piece-square tables, bishop pair, passed/isolated/doubled pawns, rook open/semi-open files, piece mobility, castled king pawn shield, and tempo (hidden secret pawns score `1` until revealed as `9`).
 - **Hidden Queen Bot (Determinization)**: `searchHiddenQueenFromView(view, options)` accepts **only `PlayerView`**. When the enemy secret is unrevealed, it samples candidate living enemy pawns consistent with public history, searches each determinized world within budget, and picks the move with the highest average score.
 - **Game Review**: Lichess-style logistic win-probability curve, per-move classification (`best`, `good`, `inaccuracy`, `mistake`, `blunder`), accuracy % per player, SVG evaluation graph, clickable ply inspection, and **best-move arrows drawn directly on the board**. For **Hidden Queen**, review renders **two curves** (**Truth** vs **Player belief**) plus **Secret Pawn Choice** and **Reveal Timing** notes.
 - **UX Polish**: smooth piece sliding animations (`prefers-reduced-motion` safe) and 4 synthesized Web Audio cues (`move`, `capture`, `check`, `reveal`) with a persistent mute toggle — zero external audio files.
-- **Honest strength & review limits**: because Stockfish WASM (`GPL-3.0`) was intentionally skipped, difficulty labels explicitly state search depth (`Easy: depth 1, ~novice`, `Medium: depth 2, ~beginner`, `Hard: depth 3, ~casual`). Review always shows `depth 2 · material + PST` plus a caveat that shallow search tags can miss deeper tactics.
+- **Honest strength & review limits**: Stockfish WASM (`GPL-3.0`) was intentionally skipped so everything runs on our zero-dependency TypeScript engine (`Easy: depth 2`, `Medium: depth 5`, `Hard: 1.5s budget / d8–10 avg`). Review always shows search depth + `tapered MG/EG` caveat.
+
+### Bot Elo Benchmarks (vs. Stockfish 19 — External CLI Only)
+
+Measured locally against **Stockfish 19** (109 MiB NNUE, 1 thread, 32 MB hash) strictly as an **external** CLI opponent (Stockfish is **not** bundled or added as a dependency — see licensing below). Matches use **25 balanced opening positions**, alternating White and Black.
+
+#### Current Engine (v2 — `FastPosition` + PVS/NMP/LMR + Tapered Eval)
+
+| Match | Config | Avg Depth | Avg Time | Stockfish 19 Opponent | W / D / L | Score | Notes / Viewers |
+|---|---|---:|---:|---|---:|---:|---|
+| **Hard (100 games)** | `1.5s` budget (`maxDepth 12`) | `8.11` | `1340 ms` | `UCI_Elo 2150` (`250 ms/move`) | **69 / 18 / 13** | `78.0%` | `~2370` vs SF `2150` (`2296–2467` CI) · [PGN](docs/benchmarks/v2-hard-vs-sf2150.pgn) · [Viewer](docs/benchmarks/v2-hard-vs-sf2150-viewer.html) |
+| **Hard check (20 games)** | `1.5s` budget (`maxDepth 12`) | `8.46` | `1713 ms` | `UCI_Elo 2400` (`500 ms/move`) | **10 / 9 / 1** | `72.5%` | [PGN](docs/benchmarks/v2-check-sf2400.pgn) · [Viewer](docs/benchmarks/v2-check-sf2400-viewer.html) |
+| **Hard vs full NNUE (6 games)** | `1.5s` budget (`maxDepth 12`) | `9.65` | `1231 ms` | `Skill 20` (no limit), `depth 6` | **0 / 5 / 1** | `41.7%` | [PGN](docs/benchmarks/v2-vs-sf-full-d6.pgn) · [Viewer](docs/benchmarks/v2-vs-sf-full-d6-viewer.html) |
+
+#### Baseline Engine (v1 — Cloning Search + Material/PST, 300 Games)
+
+| Difficulty | Engine Config | Avg Depth | Avg Time | Stockfish 19 Anchor | W / D / L | Score | Estimated Elo (95% CI) | Games |
+|---|---|---:|---:|---|---:|---:|---:|---|
+| **Easy** | `depth 1`, `400 ms` | `1.00` | `21 ms` | `UCI_Elo 1320` (`200 ms/move`) | 34 / 6 / 60 | `37.0%` | **~1228** (`1152–1295`) | [PGN](docs/benchmarks/easy-vs-sf1320.pgn) · [Viewer](docs/benchmarks/easy-vs-sf1320-viewer.html) |
+| **Medium** | `depth 2`, `1000 ms` | `1.96` | `137 ms` | `UCI_Elo 1320` (`200 ms/move`) | 56 / 9 / 35 | `60.5%` | **~1394** (`1326–1468`) | [PGN](docs/benchmarks/medium-vs-sf1320.pgn) · [Viewer](docs/benchmarks/medium-vs-sf1320-viewer.html) |
+| **Hard** | `depth 3`, `1500 ms` | `2.79` | `641 ms` | `UCI_Elo 1450` (`250 ms/move`) | 50 / 13 / 37 | `56.5%` | **~1495** (`1428–1567`) | [PGN](docs/benchmarks/hard-vs-sf1450.pgn) · [Viewer](docs/benchmarks/hard-vs-sf1450-viewer.html) |
+
+- Elo offset formula: `−400 · log10(1 / p − 1)` where `p = (W + 0.5·D) / N`, with 95% normal-approximation confidence bounds.
+- **Honest calibration caveats**: Stockfish's `UCI_Elo` scale is calibrated around longer blitz game clocks (~120s+1s) rather than fixed `250–500 ms` `movetime` calls, so `UCI_Elo 2150`/`2400` numbers should be read alongside the **full-strength `Skill 20, depth 6`** check (`0W / 5D / 1L`). In **Hidden Queen** mode, `timeLimitMs` is split across `3 / 4 / 5` determinized samples, so effective strength is lower and noisier than Standard.
+- **Local replay archive (not deployed)**: run `npm run benchmarks` and open `http://localhost:3000` (`docs/benchmarks/index.html`) to browse and replay all **426** benchmark games (`v1` and `v2`, including the 20-game and 6-game checks). `vercel.json` deploys only `apps/web/dist`.
 
 ## Authoritative Online Rooms & Hardening
 
@@ -168,7 +193,7 @@ npm run build
 
 - Online rooms are held in server memory (single-instance); multi-region or restart-safe persistence would port `RoomManager` into a Cloudflare Durable Object or Redis-backed store.
 - Online games do not yet expose clocks (local pass-and-play and vs Bot include optional `3+2`, `5+0`, `10+0`, `15+10` clocks).
-- Search depth is capped at `d1–d3` in-browser on the custom material + PST engine.
+- In-browser search uses a `1.5s` budget on Hard (`d8–d10` average in Standard; `d4–d6` per determinized sample in Hidden Queen). It is not a 3000-Elo NNUE engine like native/WASM Stockfish.
 - The room server (`apps/server`) is ready for deployment via `fly.toml` / `render.yaml` / `Dockerfile` and needs a container host login to go live; until `VITE_SERVER_URL` is set and Vercel redeployed, the live Vercel URL runs Pass & Play, vs Bot, and Post-Game Review locally in the browser.
 
 ## Screenshots
