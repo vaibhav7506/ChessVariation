@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <style>
+    .bg { fill: #1f5c4b; }
+    .ring { stroke: #b4691e; }
+    .queen { fill: #faf9f6; stroke: #14171a; }
+    .detail { stroke: #14171a; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1c2025; }
+      .ring { stroke: #d4893e; }
+      .queen { fill: #f5ebdf; stroke: #0c0e11; }
+      .detail { stroke: #0c0e11; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="46" height="46" rx="10" />
+  <rect class="ring" x="2.5" y="2.5" width="43" height="43" rx="8.5" fill="none" stroke-width="2" stroke-opacity="0.7" />
+  <g class="queen" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M11 40 L11 36 L14 34.5 L17.5 25.25 L15.5 25.25 L15.5 22.75 L32.5 22.75 L32.5 25.25 L30.5 25.25 L34 34.5 L37 36 L37 40 Z" />
+    <path d="M16 22.75 L10.6 13.25 L17.25 18.5 L17.9 9.75 L21.75 17.75 L24 7.75 L26.25 17.75 L30.1 9.75 L30.75 18.5 L37.4 13.25 L32 22.75 Z" />
+    <circle cx="10.1" cy="12" r="1.95" />
+    <circle cx="17.7" cy="8.2" r="1.95" />
+    <circle cx="24" cy="5.9" r="2.2" />
+    <circle cx="30.3" cy="8.2" r="1.95" />
+    <circle cx="37.9" cy="12" r="1.95" />
+  </g>
+  <g class="detail" fill="none" stroke-linecap="round" opacity="0.88">
+    <line x1="16.9" y1="22.9" x2="31.1" y2="22.9" stroke-width="1.35" />
+    <line x1="13.8" y1="36.2" x2="34.2" y2="36.2" stroke-width="1.35" />
+  </g>
+</svg>

@@ -40,7 +40,7 @@ export function ReviewPanel() {
           </h2>
           {report !== null && (
             <p className="help-text">
-              Custom TS engine · depth {report.searchDepth} · material + PST
+              Custom TS engine · depth {report.searchDepth} · tapered MG/EG eval
               {isHQ ? ' · Belief vs Truth' : ''}
             </p>
           )}
@@ -98,7 +98,7 @@ export function ReviewPanel() {
       {review.status === 'done' && report !== null && (
         <>
           <p className="review-honesty-note">
-            Analyzed at <strong>depth {report.searchDepth}</strong> (material + piece-square tables).
+            Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval + mobility/pawn structure).
             Shallow search can miss long-range tactics, so treat &ldquo;mistake&rdquo; and
             &ldquo;blunder&rdquo; tags as rough hints. Select or hover any point on the graph to
             inspect the position and best-move arrow.

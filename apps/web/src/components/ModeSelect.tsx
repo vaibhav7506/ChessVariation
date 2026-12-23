@@ -23,9 +23,9 @@ export function ModeSelect({
   const [difficulty, setDifficulty] = useState<BotDifficultyConfig>(
     BOT_DIFFICULTIES[1] ?? {
       id: 'medium',
-      label: 'Medium (depth 2, ~beginner)',
-      maxDepth: 2,
-      timeLimitMs: 1000,
+      label: 'Medium (depth 5)',
+      maxDepth: 5,
+      timeLimitMs: 700,
       sampleCount: 4,
     },
   );
@@ -115,6 +115,41 @@ export function ModeSelect({
               <span className="rule-pill">1 → 9 material shift</span>
             </div>
           </button>
+
+          <div className="mode-card mode-card--elo">
+            <div className="mode-card-header">
+              <h3 className="mode-card-title">Know your Elo</h3>
+              <span className="badge badge--accent">1-Game Test</span>
+            </div>
+            <p className="mode-card-desc">
+              Play one standard game against our custom engine. Right after the game ends,
+              your estimated Elo flashes from move accuracy (ACPL), length, and result.
+            </p>
+            <div className="rule-pills">
+              <span className="rule-pill">Auto-analyzed</span>
+              <span className="rule-pill">Elo range</span>
+              <span className="rule-pill">vs Medium bot</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ alignSelf: 'flex-start', marginTop: 'auto' }}
+              onClick={() => {
+                const medium = BOT_DIFFICULTIES[1] ?? difficulty;
+                dispatch({
+                  type: 'start-game',
+                  mode: 'standard',
+                  opponentType: 'bot',
+                  knowYourElo: true,
+                  humanColor,
+                  botDifficulty: medium,
+                  clockConfig: selectedClock,
+                });
+              }}
+            >
+              Start Elo test game
+            </button>
+          </div>
         </div>
 
         <div className="mode-setup-bar">

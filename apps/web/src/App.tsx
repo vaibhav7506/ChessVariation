@@ -64,7 +64,11 @@ function MatchConsoleHeader() {
   const { mode, opponentType, botDifficulty, setupPhase, view, timeoutWinner } = snapshot;
   const isFinished = timeoutWinner !== null || view.status.status !== 'ongoing';
 
-  const modeLabel = mode === 'hidden-queen' ? 'Hidden Queen' : 'Standard';
+  const modeLabel = snapshot.knowYourElo
+    ? 'Know your Elo'
+    : mode === 'hidden-queen'
+      ? 'Hidden Queen'
+      : 'Standard';
   const oppLabel = opponentType === 'bot' ? 'vs Bot' : 'Pass & Play';
   const statusLine = isFinished
     ? 'Match complete'
@@ -73,7 +77,7 @@ function MatchConsoleHeader() {
       : setupPhase === 'pick-black'
         ? 'Black secretly choosing pawn…'
         : snapshot.botThinking
-          ? `Bot thinking (depth ${botDifficulty.maxDepth})…`
+          ? `Bot thinking (up to depth ${botDifficulty.maxDepth})…`
           : `${view.turn === 'w' ? 'White' : 'Black'} to move${view.inCheck ? ' — in check' : ''}`;
 
   return (

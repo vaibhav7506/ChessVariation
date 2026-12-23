@@ -242,4 +242,79 @@ describe('vs Bot and Post-Game Review UI', () => {
     expect(screen.getByText(/Secret Pawn Choice/i)).toBeInTheDocument();
     expect(screen.getByText(/Reveal Timing/i)).toBeInTheDocument();
   });
+
+  it('auto-estimates Elo after a Know your Elo game ends without forcing the review table open', async () => {
+    const sampleMoves = Array.from({ length: 12 }, (_, idx) => ({
+      ply: idx + 1,
+      color: idx % 2 === 0 ? 'w' : 'b',
+      san: idx % 2 === 0 ? 'e4' : 'e5',
+      uci: idx % 2 === 0 ? 'e2e4' : 'e7e5',
+      fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      evalAfterWhiteCp: 30 + idx * 5,
+      winProbAfterWhite: 55,
+      bestMoveUci: 'e2e4',
+      winProbLoss: 1.5,
+      classification: 'best' as const,
+      depth: 3,
+      revealedOnThisMove: false,
+    }));
+
+    const botReplies = ['e7e5', 'b8c6', 'g8f6'];
+    let botIdx = 0;
+    const worker = createMockWorker({
+      searchStandard: vi.fn().mockImplementation(() => {
+        const bestMoveUci = botReplies[botIdx++] ?? 'g8f6';
+        return Promise.resolve({
+          bestMoveUci,
+          scoreCp: 0,
+          depth: 5,
+          nodes: 500,
+        });
+      }),
+      reviewGame: vi.fn().mockResolvedValue({
+        rulesetId: 'standard',
+        searchDepth: 3,
+        startFen: 'start',
+        accuracy: { w: 92.4, b: 84.1 },
+        counts: {
+          w: { best: 6, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+          b: { best: 6, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+        },
+        moves: sampleMoves,
+      }),
+    });
+    const user = userEvent.setup();
+
+    render(
+      <GameProvider workerClient={worker}>
+        <Harness />
+      </GameProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Start Elo test game' }));
+
+    // Play Scholar's mate as White? Even faster: play 1 move and resign (too short -> shows min moves guard? No, verify Elo card flashes with sampleMoves!).
+    const input = screen.getByLabelText('Enter move in standard algebraic notation');
+    const play = screen.getByRole('button', { name: 'Play' });
+    for (const san of ['e4', 'Qh5', 'Bc4', 'Qxf7#']) {
+      await user.type(input, san);
+      await user.click(play);
+      if (san !== 'Qxf7#') {
+        await waitFor(() => {
+          expect(input).not.toBeDisabled();
+        });
+      }
+    }
+
+    // Even if Scholar's mate ends early, mocked review returns 12 plies (6 White moves) -> Elo card displays!
+    await waitFor(() => {
+      expect(screen.getByText('Estimated Elo')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Range:/i)).toBeInTheDocument();
+    expect(screen.getByText(/ACPL/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Game Review' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View analysis' }));
+    expect(screen.getByRole('heading', { name: 'Game Review' })).toBeInTheDocument();
+  });
 });

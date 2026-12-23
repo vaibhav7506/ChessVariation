@@ -35,7 +35,7 @@ import { EngineWorkerClient } from './workerClient.js';
 interface GameContextValue {
   readonly snapshot: PublicGameSnapshot;
   readonly dispatch: Dispatch<GameAction>;
-  readonly startReview: () => void;
+  readonly startReview: (openPanel?: boolean) => void;
   readonly cancelReview: () => void;
   readonly muted: boolean;
   readonly toggleMute: () => void;
@@ -170,14 +170,14 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
     };
   }, [botColor, getClient, shouldBotMove, baseState.history.length]);
 
-  const startReview = useCallback(() => {
+  const startReview = useCallback((openPanel = true) => {
     const current = stateRef.current;
     const base = getBaseState(current.activeState);
     if (base.history.length === 0) {
       return;
     }
     const client = getClient();
-    dispatch({ type: 'review-started', total: base.history.length });
+    dispatch({ type: 'review-started', total: base.history.length, openPanel });
 
     const isHQ = current.activeState.kind === 'hidden-queen';
     const setupConfig =
@@ -197,8 +197,8 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
           history: base.history,
           startFen: START_FEN,
           ...(setupConfig !== undefined ? { setupConfig } : {}),
-          depth: 2,
-          timePerPlyMs: 450,
+          depth: isHQ ? 2 : 3,
+          timePerPlyMs: 350,
           sampleCount: 3,
         },
         (done, total) => {
@@ -221,6 +221,23 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
   }, [getClient]);
 
   const snapshot = useMemo(() => toPublicSnapshot(state), [state]);
+
+  // Automatically trigger background review when a "Know your Elo" game ends.
+  const isFinished =
+    state.timeoutWinner !== null || baseState.status.status !== 'ongoing';
+  const shouldAutoEloReview =
+    state.screen === 'playing' &&
+    state.knowYourElo &&
+    isFinished &&
+    state.review.status === 'idle' &&
+    baseState.history.length > 0;
+
+  useEffect(() => {
+    if (!shouldAutoEloReview) {
+      return;
+    }
+    startReview(false);
+  }, [shouldAutoEloReview, startReview]);
 
   // Trigger synthesized audio cue whenever a new move is committed.
   useEffect(() => {

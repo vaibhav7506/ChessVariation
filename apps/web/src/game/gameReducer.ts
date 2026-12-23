@@ -65,6 +65,7 @@ export interface ControllerState {
   readonly screen: ScreenMode;
   readonly mode: GameModeId;
   readonly opponentType: OpponentType;
+  readonly knowYourElo: boolean;
   readonly humanColor: Color;
   readonly botDifficulty: BotDifficultyConfig;
   readonly botThinking: boolean;
@@ -96,6 +97,7 @@ export type GameAction =
       readonly type: 'start-game';
       readonly mode?: GameModeId;
       readonly opponentType?: OpponentType;
+      readonly knowYourElo?: boolean;
       readonly humanColor?: Color;
       readonly botDifficulty?: BotDifficultyConfig;
       readonly clockConfig: ClockConfig | null;
@@ -124,7 +126,8 @@ export type GameAction =
   | { readonly type: 'accept-draw' }
   | { readonly type: 'decline-draw' }
   | { readonly type: 'clock-tick'; readonly now: number }
-  | { readonly type: 'review-started'; readonly total: number }
+  | { readonly type: 'open-review' }
+  | { readonly type: 'review-started'; readonly total: number; readonly openPanel?: boolean }
   | { readonly type: 'review-progress'; readonly done: number; readonly total: number }
   | { readonly type: 'review-completed'; readonly report: GameReviewReport }
   | { readonly type: 'review-failed'; readonly error: string }
@@ -144,9 +147,9 @@ const EMPTY_REVIEW: ReviewUiState = {
 const DEFAULT_BOT_DIFFICULTY: BotDifficultyConfig =
   BOT_DIFFICULTIES[1] ?? {
     id: 'medium',
-    label: 'Medium (depth 2, ~beginner)',
-    maxDepth: 2,
-    timeLimitMs: 1000,
+    label: 'Medium (depth 5)',
+    maxDepth: 5,
+    timeLimitMs: 700,
     sampleCount: 4,
   };
 
@@ -311,6 +314,7 @@ export function createInitialControllerState(): ControllerState {
     screen: 'mode-select',
     mode: 'standard',
     opponentType: 'human',
+    knowYourElo: false,
     humanColor: 'w',
     botDifficulty: DEFAULT_BOT_DIFFICULTY,
     botThinking: false,
@@ -491,6 +495,7 @@ export function gameReducer(
     case 'start-game': {
       const mode = action.mode ?? state.mode;
       const opponentType = action.opponentType ?? state.opponentType;
+      const knowYourElo = action.knowYourElo ?? false;
       const humanColor = action.humanColor ?? state.humanColor;
       const botDifficulty = action.botDifficulty ?? state.botDifficulty;
       const baseStd = createGame(standardRuleset);
@@ -505,6 +510,7 @@ export function gameReducer(
           screen: 'playing',
           mode: 'hidden-queen',
           opponentType,
+          knowYourElo: false,
           humanColor,
           botDifficulty,
           botThinking: false,
@@ -538,6 +544,7 @@ export function gameReducer(
         screen: 'playing',
         mode: 'standard',
         opponentType,
+        knowYourElo,
         humanColor,
         botDifficulty,
         botThinking: false,
@@ -973,11 +980,20 @@ export function gameReducer(
       };
     }
 
+    case 'open-review':
+      return {
+        ...state,
+        review: {
+          ...state.review,
+          open: true,
+        },
+      };
+
     case 'review-started':
       return {
         ...state,
         review: {
-          open: true,
+          open: action.openPanel ?? true,
           status: 'running',
           progress: { done: 0, total: action.total },
           report: null,
@@ -999,7 +1015,7 @@ export function gameReducer(
       return {
         ...state,
         review: {
-          open: true,
+          open: state.review.open,
           status: 'done',
           progress: null,
           report: action.report,
@@ -1085,6 +1101,7 @@ export function toPublicSnapshot(state: ControllerState): PublicGameSnapshot {
     screen: state.screen,
     mode: state.mode,
     opponentType: state.opponentType,
+    knowYourElo: state.knowYourElo,
     humanColor: state.humanColor,
     botDifficulty: state.botDifficulty,
     botThinking: state.botThinking,

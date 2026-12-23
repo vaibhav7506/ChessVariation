@@ -26,9 +26,9 @@ export interface BotDifficultyConfig {
 }
 
 export const BOT_DIFFICULTIES: readonly BotDifficultyConfig[] = [
-  { id: 'easy', label: 'Easy (depth 1, ~novice)', maxDepth: 1, timeLimitMs: 400, sampleCount: 3 },
-  { id: 'medium', label: 'Medium (depth 2, ~beginner)', maxDepth: 2, timeLimitMs: 1000, sampleCount: 4 },
-  { id: 'hard', label: 'Hard (depth 3, ~casual)', maxDepth: 3, timeLimitMs: 1500, sampleCount: 5 },
+  { id: 'easy', label: 'Easy (depth 2)', maxDepth: 2, timeLimitMs: 300, sampleCount: 3 },
+  { id: 'medium', label: 'Medium (depth 5)', maxDepth: 5, timeLimitMs: 700, sampleCount: 4 },
+  { id: 'hard', label: 'Hard (1.5s, d8–10 avg)', maxDepth: 12, timeLimitMs: 1500, sampleCount: 5 },
 ];
 
 export type SetupPhase =
@@ -78,6 +78,7 @@ export interface PublicGameSnapshot {
   readonly screen: ScreenMode;
   readonly mode: GameModeId;
   readonly opponentType: OpponentType;
+  readonly knowYourElo: boolean;
   readonly humanColor: Color;
   readonly botDifficulty: BotDifficultyConfig;
   readonly botThinking: boolean;
