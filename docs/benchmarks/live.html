@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hidden Queen — Live Bot Spectator</title>
+  <style>
+    :root {
+      --bg: #f2f0eb;
+      --surface: #faf9f6;
+      --well: #e8e5dd;
+      --border: #d8d4ca;
+      --border-strong: #aaa396;
+      --ink: #181a1d;
+      --muted: #5c6168;
+      --accent: #b4691e;
+      --accent-soft: #f5ebdf;
+      --live: #1f5c4b;
+      --live-bg: #e6f0ea;
+      --sq-light: #eae5d9;
+      --sq-dark: #6e7f72;
+      --last-light: #e5dbbb;
+      --last-dark: #87946f;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      margin: 0;
+      font-family: ui-serif, Georgia, serif;
+      font-size: 20px;
+    }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .nav-links a {
+      padding: 2px 8px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--well);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .nav-links a:hover { border-color: var(--accent); color: var(--accent); }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      background: var(--well);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .status-pill--live {
+      border-color: var(--live);
+      background: var(--live-bg);
+      color: var(--live);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 280px minmax(320px, 540px) minmax(260px, 320px);
+      gap: 16px;
+      max-width: 1220px;
+      margin: 16px auto;
+      padding: 0 16px 24px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      main { grid-template-columns: 1fr; max-width: 560px; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 14px;
+      box-shadow: 0 2px 6px rgba(24,26,29,0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: block; margin-bottom: 4px; }
+    select, button { font: inherit; }
+    select {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--well);
+      font-size: 13px;
+    }
+    .btn {
+      padding: 8px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--well); }
+    .btn-primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+    .btn-primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+    .btn-danger { border-color: #9f2d2d; color: #9f2d2d; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .score-box {
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--well);
+      text-align: center;
+      font-size: 13px;
+    }
+    .score-num { font-size: 20px; font-weight: 800; }
+
+    /* Board stage with vertical eval bar */
+    .stage-row {
+      display: grid;
+      grid-template-columns: 20px 1fr;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .eval-bar {
+      position: relative;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: #23272c;
+      overflow: hidden;
+    }
+    .eval-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 50%;
+      background: #faf9f6;
+      transition: height 220ms ease;
+    }
+    .player-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      margin: 6px 0;
+    }
+    .board-bezel {
+      width: 100%;
+      padding: 6px;
+      border: 1px solid #c6c0b3;
+      border-radius: 6px;
+      background: #e2ded5;
+      box-shadow: 0 10px 24px rgba(24,26,29,0.12);
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border: 1px solid #c6c0b3;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--sq-light);
+    }
+    .sq.dark { background: var(--sq-dark); }
+    .sq.last { background: var(--last-light); }
+    .sq.dark.last { background: var(--last-dark); }
+    .sq.check { box-shadow: inset 0 0 0 3px #b33a3a, inset 0 0 14px rgba(179,58,58,0.28); }
+    .coord-r, .coord-f {
+      position: absolute;
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      color: #48544b;
+      z-index: 1;
+    }
+    .sq.dark .coord-r, .sq.dark .coord-f { color: #f1efe9; }
+    .coord-r { top: 3px; left: 4px; }
+    .coord-f { bottom: 3px; right: 4px; }
+    .hq-piece {
+      position: absolute;
+      inset: 8%;
+      width: 84%;
+      height: 84%;
+      display: block;
+      pointer-events: none;
+      filter: drop-shadow(0 1px 1.2px rgba(16,18,21,0.28));
+      z-index: 2;
+    }
+    .hq-piece--w { color: #f7f5ef; --hq-piece-outline: #1e2125; --hq-piece-detail: #1e2125; }
+    .hq-piece--b { color: #23272c; --hq-piece-outline: #101215; --hq-piece-detail: #ddd9ce; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--well);
+      text-align: center;
+    }
+    .metric-label { font-size: 10px; color: var(--muted); text-transform: uppercase; display: block; }
+    .metric-val { font-size: 13px; font-weight: 700; }
+    .moves-scroll {
+      max-height: 410px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      overflow-anchor: none;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 3px 6px; }
+    td.num { color: var(--muted); width: 34px; font-weight: 600; }
+    td.latest { background: var(--surface); border: 1px solid var(--accent); border-radius: 3px; font-weight: 700; }
+    .status-line { font-size: 12px; color: var(--muted); margin: 0; }
+    .book-tag {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--accent-soft);
+      border: 1px solid #d9a773;
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 700;
+      margin-left: 4px;
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="hq-pawn" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M14 42 L14 38 L16.5 36.5 L19.4 27.6 L17.4 27.6 L17.4 25.1 L30.6 25.1 L30.6 27.6 L28.6 27.6 L31.5 36.5 L34 38 L34 42 Z" /><circle cx="24" cy="19.25" r="5.3" /></g><line x1="16.2" y1="38.2" x2="31.8" y2="38.2" fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-width="1.35" stroke-linecap="round" opacity="0.88" /></symbol>
+    <symbol id="hq-rook" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M12 42 L12 38 L14.5 36.5 L16 20 L12 18 L12 10 L17.5 10 L17.5 14.5 L21.25 14.5 L21.25 10 L26.75 10 L26.75 14.5 L30.5 14.5 L30.5 10 L36 10 L36 18 L32 20 L33.5 36.5 L36 38 L36 42 Z" /></g><g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9"><line x1="16.8" y1="20" x2="31.2" y2="20" stroke-width="1.4" /><line x1="24" y1="24.5" x2="24" y2="30.8" stroke-width="1.8" /><line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" /></g></symbol>
+    <symbol id="hq-knight" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M12 42 L12 38 L14.5 36.5 L15.5 31.25 L21.5 23.5 L15 26.25 L11.5 23.75 L11.5 20.5 L19 13.75 L21.25 9 L24.25 12.25 L29.5 14 L34 20.5 L34.75 30 L33.25 36.5 L36 38 L36 42 Z" /></g><g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"><path d="M24.8 14.3 L28.1 19.6 L29.4 33" stroke-width="1.45" /><line x1="21.5" y1="23.5" x2="23.8" y2="20.4" stroke-width="1.4" /><line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" /></g><circle cx="19" cy="18.25" r="1.35" fill="var(--hq-piece-detail, Canvas)" /></symbol>
+    <symbol id="hq-bishop" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M12 42 L12 38 L14.5 36.5 L19 27.5 L17 27.5 L17 25 L31 25 L31 27.5 L29 27.5 L33.5 36.5 L36 38 L36 42 Z" /><path d="M18.25 25 C15.25 20.5 16.5 14.7 24 10.2 C31.5 14.7 32.75 20.5 29.75 25 Z" /><circle cx="24" cy="8.4" r="2.0" /></g><g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.92"><line x1="28.3" y1="15" x2="23.4" y2="19.9" stroke-width="2" /><line x1="14.2" y1="38.2" x2="33.8" y2="38.2" stroke-width="1.35" /></g></symbol>
+    <symbol id="hq-queen" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M11 42 L11 38 L14 36.5 L17.5 27.25 L15.5 27.25 L15.5 24.75 L32.5 24.75 L32.5 27.25 L30.5 27.25 L34 36.5 L37 38 L37 42 Z" /><path d="M16 24.75 L10.6 15.25 L17.25 20.5 L17.9 11.75 L21.75 19.75 L24 9.75 L26.25 19.75 L30.1 11.75 L30.75 20.5 L37.4 15.25 L32 24.75 Z" /><circle cx="10.1" cy="14" r="1.95" /><circle cx="17.7" cy="10.2" r="1.95" /><circle cx="24" cy="7.9" r="2.2" /><circle cx="30.3" cy="10.2" r="1.95" /><circle cx="37.9" cy="14" r="1.95" /></g><g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9"><line x1="16.9" y1="24.9" x2="31.1" y2="24.9" stroke-width="1.35" /><line x1="13.8" y1="38.2" x2="34.2" y2="38.2" stroke-width="1.35" /></g></symbol>
+    <symbol id="hq-king" viewBox="0 0 48 48"><g fill="currentColor" stroke="var(--hq-piece-outline, currentColor)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="M22.3 4 L25.7 4 L25.7 7.1 L28.9 7.1 L28.9 10.2 L25.7 10.2 L25.7 15.2 L22.3 15.2 L22.3 10.2 L19.1 10.2 L19.1 7.1 L22.3 7.1 Z" /><path d="M10.5 42 L10.5 38 L13.5 36.5 L16.75 27.25 L14.75 27.25 L14.75 24.75 L33.25 24.75 L33.25 27.25 L31.25 27.25 L34.5 36.5 L37.5 38 L37.5 42 Z" /><path d="M15.75 24.75 C12.5 21.5 11.75 16 16.5 14.25 C19.5 13.1 22.25 14.25 24 16 C25.75 14.25 28.5 13.1 31.5 14.25 C36.25 16 35.5 21.5 32.25 24.75 Z" /></g><g fill="none" stroke="var(--hq-piece-detail, Canvas)" stroke-linecap="round" opacity="0.9"><line x1="24" y1="16.6" x2="24" y2="23.2" stroke-width="1.5" /><line x1="16.4" y1="24.9" x2="31.6" y2="24.9" stroke-width="1.35" /><line x1="13.2" y1="38.2" x2="34.8" y2="38.2" stroke-width="1.35" /></g></symbol>
+  </svg>
+
+  <header>
+    <div>
+      <h1>Live Bot Spectator</h1>
+      <nav class="nav-links">
+        <a href="index.html">All Benchmarks</a>
+        <a href="magnus-vs-nobook-20-viewer.html">Magnus vs No-Book (20)</a>
+        <a href="magnus-vs-sf-max-100-viewer.html">Magnus vs SF Max (100)</a>
+        <a href="nobook-vs-sf-max-100-viewer.html">No-Book vs SF Max (100)</a>
+      </nav>
+    </div>
+    <span id="liveBadge" class="status-pill"><span class="dot"></span><span id="liveBadgeText">Idle</span></span>
+  </header>
+
+  <main>
+    <section class="card">
+      <div>
+        <label for="selWhite">Player A (starts White)</label>
+        <select id="selWhite">
+          <option value="magnus" selected>MagnusBook-Bot (v2 + book)</option>
+          <option value="nobook">NoBook-Bot (v2 pure search)</option>
+        </select>
+      </div>
+      <div>
+        <label for="selBlack">Player B (starts Black)</label>
+        <select id="selBlack">
+          <option value="nobook" selected>NoBook-Bot (v2 pure search)</option>
+          <option value="magnus">MagnusBook-Bot (v2 + book)</option>
+        </select>
+      </div>
+      <div>
+        <label for="selGames">Games in series</label>
+        <select id="selGames">
+          <option value="1">1 game</option>
+          <option value="4">4 games</option>
+          <option value="10" selected>10 games</option>
+          <option value="20">20 games</option>
+        </select>
+      </div>
+      <div>
+        <label for="selTime">Time per move</label>
+        <select id="selTime">
+          <option value="300">300 ms (blitz)</option>
+          <option value="700">700 ms (fast)</option>
+          <option value="1500" selected>1500 ms (strong)</option>
+          <option value="2000">2000 ms (best)</option>
+        </select>
+      </div>
+      <button id="btnStart" class="btn btn-primary">Start Live Match</button>
+      <button id="btnStop" class="btn btn-danger" disabled>Stop</button>
+      <button id="btnFlip" class="btn">Flip Board</button>
+
+      <div class="score-box mono">
+        <div id="scoreLabels">MagnusBook vs NoBook</div>
+        <div id="scoreVal" class="score-num">0 – 0 – 0</div>
+        <div style="font-size:11px;color:var(--muted)">A wins · Draws · B wins</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="player-bar"><span id="topPlayer">NoBook-Bot</span><span id="topRole" class="mono">Black</span></div>
+      <div class="stage-row">
+        <div class="eval-bar" aria-label="Evaluation bar"><div id="evalFill" class="eval-fill"></div></div>
+        <div class="board-bezel"><div id="board" class="board"></div></div>
+      </div>
+      <div class="player-bar"><span id="bottomPlayer">MagnusBook-Bot</span><span id="bottomRole" class="mono">White</span></div>
+      <p id="statusLine" class="status-line mono">Connecting to live stream…</p>
+    </section>
+
+    <section class="card">
+      <div class="metrics mono">
+        <div><span class="metric-label">Eval (W)</span><span id="mEval" class="metric-val">0.0</span></div>
+        <div><span class="metric-label">Depth</span><span id="mDepth" class="metric-val">—</span></div>
+        <div><span class="metric-label">Nodes</span><span id="mNodes" class="metric-val">—</span></div>
+      </div>
+      <div id="movesScroll" class="moves-scroll"><table id="moveTable" class="mono"></table></div>
+    </section>
+  </main>
+
+  <script>
+    const SYM = { p:'pawn', r:'rook', n:'knight', b:'bishop', q:'queen', k:'king' };
+    const FILES = 'abcdefgh';
+    const RANKS = '12345678';
+    const PIECE_MAP = { P:['w','p'], N:['w','n'], B:['w','b'], R:['w','r'], Q:['w','q'], K:['w','k'], p:['b','p'], n:['b','n'], b:['b','b'], r:['b','r'], q:['b','q'], k:['b','k'] };
+    let flipped = false;
+    let currentState = null;
+
+    function parseFenBoard(fen) {
+      const b = new Array(64).fill(null);
+      const placement = (fen || '').split(' ')[0] || '';
+      const rows = placement.split('/');
+      for (let r = 0; r < 8; r++) {
+        let f = 0;
+        const row = rows[r] || '';
+        for (const ch of row) {
+          if (ch >= '1' && ch <= '8') f += Number(ch);
+          else if (PIECE_MAP[ch]) {
+            b[(7 - r) * 8 + f] = { c: PIECE_MAP[ch][0], r: PIECE_MAP[ch][1] };
+            f++;
+          }
+        }
+      }
+      return b;
+    }
+
+    function sqIdx(alg) {
+      if (!alg || alg.length < 2) return -1;
+      return (alg.charCodeAt(1) - 49) * 8 + (alg.charCodeAt(0) - 97);
+    }
+
+    function formatEval(cp) {
+      if (cp >= 25000) return '+M';
+      if (cp <= -25000) return '-M';
+      const v = cp / 100;
+      return (v >= 0 ? '+' : '') + v.toFixed(1);
+    }
+
+    function evalToPct(cp) {
+      if (cp >= 25000) return 100;
+      if (cp <= -25000) return 0;
+      const clamped = Math.max(-1500, Math.min(1500, cp));
+      return 50 + 50 * (2 / (1 + Math.exp(-0.003682 * clamped)) - 1);
+    }
+
+    function render(state) {
+      currentState = state;
+      const board = parseFenBoard(state.fen);
+      const last = state.moves && state.moves.length ? state.moves[state.moves.length - 1] : null;
+      const lastFrom = last ? sqIdx(last.uci.slice(0, 2)) : -1;
+      const lastTo = last ? sqIdx(last.uci.slice(2, 4)) : -1;
+      const turn = ((state.fen || 'w').split(' ')[1]) || 'w';
+
+      const boardEl = document.getElementById('board');
+      const frag = document.createDocumentFragment();
+      for (let row = 0; row < 8; row++) {
+        const rank = flipped ? row : 7 - row;
+        for (let col = 0; col < 8; col++) {
+          const file = flipped ? 7 - col : col;
+          const idx = rank * 8 + file;
+          const isDark = (file + rank) % 2 === 0;
+          const p = board[idx];
+          const isCheckKing = last && last.inCheck && p && p.r === 'k' && p.c === turn;
+          const sq = document.createElement('div');
+          sq.className = 'sq' + (isDark ? ' dark' : '') + (idx === lastFrom || idx === lastTo ? ' last' : '') + (isCheckKing ? ' check' : '');
+          if (col === 0) sq.innerHTML += '<span class="coord-r">' + RANKS[rank] + '</span>';
+          if (row === 7) sq.innerHTML += '<span class="coord-f">' + FILES[file] + '</span>';
+          if (p) sq.innerHTML += '<svg class="hq-piece hq-piece--' + p.c + '" viewBox="0 0 48 48"><use href="#hq-' + SYM[p.r] + '"/></svg>';
+          frag.appendChild(sq);
+        }
+      }
+      boardEl.innerHTML = '';
+      boardEl.appendChild(frag);
+
+      document.getElementById('topPlayer').textContent = flipped ? state.whiteName : state.blackName;
+      document.getElementById('topRole').textContent = flipped ? 'White' : 'Black';
+      document.getElementById('bottomPlayer').textContent = flipped ? state.blackName : state.whiteName;
+      document.getElementById('bottomRole').textContent = flipped ? 'Black' : 'White';
+      document.getElementById('statusLine').textContent = state.statusText || '';
+      document.getElementById('mEval').textContent = formatEval(state.evalWhiteCp || 0);
+      document.getElementById('mDepth').textContent = state.isBook ? 'Book' : (state.depth ? 'd' + state.depth : '—');
+      document.getElementById('mNodes').textContent = state.isBook ? '0ms' : (state.nodes ? (state.nodes / 1000).toFixed(1) + 'k' : '—');
+      document.getElementById('evalFill').style.height = evalToPct(state.evalWhiteCp || 0).toFixed(1) + '%';
+
+      document.getElementById('scoreLabels').textContent = (state.labelA || 'A') + ' vs ' + (state.labelB || 'B');
+      document.getElementById('scoreVal').textContent =
+        (state.score?.aWins ?? 0) + ' – ' + (state.score?.draws ?? 0) + ' – ' + (state.score?.bWins ?? 0);
+
+      const badge = document.getElementById('liveBadge');
+      badge.classList.toggle('status-pill--live', Boolean(state.running));
+      document.getElementById('liveBadgeText').textContent = state.running
+        ? 'LIVE · Game ' + state.game + '/' + state.totalGames
+        : 'Idle';
+      document.getElementById('btnStop').disabled = !state.running;
+
+      const t = document.getElementById('moveTable');
+      t.innerHTML = '';
+      const moves = state.moves || [];
+      for (let i = 0; i < moves.length; i += 2) {
+        const tr = document.createElement('tr');
+        const w = moves[i];
+        const b = moves[i + 1];
+        const wLatest = i === moves.length - 1;
+        const bLatest = i + 1 === moves.length - 1;
+        tr.innerHTML =
+          '<td class="num">' + (Math.floor(i / 2) + 1) + '.</td>' +
+          '<td class="' + (wLatest ? 'latest' : '') + '">' + (w ? w.san + (w.isBook ? '<span class="book-tag">BK</span>' : '') : '') + '</td>' +
+          '<td class="' + (bLatest ? 'latest' : '') + '">' + (b ? b.san + (b.isBook ? '<span class="book-tag">BK</span>' : '') : '') + '</td>';
+        t.appendChild(tr);
+      }
+      const sc = document.getElementById('movesScroll');
+      sc.scrollTop = sc.scrollHeight;
+    }
+
+    document.getElementById('btnStart').onclick = async () => {
+      await fetch('/api/live/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          white: document.getElementById('selWhite').value,
+          black: document.getElementById('selBlack').value,
+          games: Number(document.getElementById('selGames').value),
+          timeMs: Number(document.getElementById('selTime').value),
+        }),
+      });
+    };
+    document.getElementById('btnStop').onclick = async () => {
+      await fetch('/api/live/stop', { method: 'POST' });
+    };
+    document.getElementById('btnFlip').onclick = () => {
+      flipped = !flipped;
+      if (currentState) render(currentState);
+    };
+
+    const es = new EventSource('/api/live/stream');
+    es.onmessage = (msg) => {
+      try {
+        const data = JSON.parse(msg.data);
+        if (data.state) render(data.state);
+      } catch {}
+    };
+    es.onerror = () => {
+      document.getElementById('statusLine').textContent = 'Reconnecting to live stream…';
+    };
+  </script>
+</body>
+</html>

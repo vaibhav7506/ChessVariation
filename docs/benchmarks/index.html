@@ -174,11 +174,28 @@
 <body>
   <header>
     <h1>Hidden Queen — Bot Benchmark Archive</h1>
-    <p>Local-only replay archive for <strong>646 benchmark games</strong> against external Stockfish 19 (never deployed, zero GPLv3 in the app).</p>
+    <p>Local-only replay archive for <strong>666 benchmark games</strong> against external Stockfish 19 and head-to-head self-play (never deployed, zero GPLv3 in the app). · <a href="live.html" style="color:var(--accent);font-weight:700;text-decoration:none">Open Live Bot Spectator →</a></p>
   </header>
   <main>
     <h2>Upgraded Engine (v2 — FastPosition + PVS/NMP/LMR + Tapered MG/EG Eval)</h2>
     <div class="grid">
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">MagnusBook vs NoBook (2s)</h3>
+          <span class="badge badge--win">20 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">4/14/2</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">55.0%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">9.08 / 9.10</span></div>
+        </div>
+        <p class="meta">Head-to-head self-play at 2,000 ms/move (maxDepth 12), alternating colors from move 1. MagnusBook avg 2.3 book moves; 6 checkmates, 14 repetition draws.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="magnus-vs-nobook-20-viewer.html">Watch games</a>
+          <a class="btn" href="magnus-vs-nobook-20.pgn">PGN</a>
+        </div>
+      </article>
+
       <article class="card card--v2">
         <div class="card-head">
           <h3 class="card-title">Magnus Book vs SF 19 Max</h3>
