@@ -22,6 +22,7 @@ import {
   standardRuleset,
   START_FEN,
 } from '../src/index.js';
+import { FastPosition } from '../src/search/fastBoard.js';
 
 describe('search engine & evaluation', () => {
   it('finds forced mate in 1', () => {
@@ -95,6 +96,48 @@ describe('Hidden Queen determinized bot (PlayerView only)', () => {
     const pick = pickBotSecretPawn(s.board, 'b', 42);
     expect(pick.startsWith('b-p-')).toBe(true);
   });
+
+  it('loads Hidden Queen secret pawn squares into FastPosition and escapes revealed discovered checks', () => {
+    const s = createGame(hiddenQueenRuleset, {
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-d7'),
+      },
+    });
+    const fp = new FastPosition();
+    fp.loadFromFullState(s as never, true);
+    expect(fp.wSecretSq).toBe(algebraicToSquare('e2'));
+    expect(fp.bSecretSq).toBe(algebraicToSquare('d7'));
+
+    // White's secret e2 pawn reveals as a queen giving discovered check when Be4 moves away.
+    let disc = createGame(hiddenQueenRuleset, {
+      fen: '4k3/p7/8/8/4B3/8/4P3/4K3 w - - 0 1',
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-a7'),
+      },
+    });
+    disc = applyMove(
+      disc,
+      { from: algebraicToSquare('e4'), to: algebraicToSquare('d5') },
+      hiddenQueenRuleset,
+    );
+    expect(disc.variantState.revealed.w).toBe(true);
+    expect(disc.board[algebraicToSquare('e2')]?.role).toBe('q');
+
+    const fpAfter = new FastPosition();
+    fpAfter.loadFromFullState(disc as never, true);
+    expect(fpAfter.wSecretSq).toBe(-1);
+
+    const botView = project(disc, 'b', hiddenQueenRuleset);
+    const res = searchHiddenQueenFromView(botView, {
+      maxDepth: 2,
+      timeLimitMs: 400,
+      sampleCount: 1,
+    });
+    expect(res.bestMoveUci).not.toBeNull();
+    expect(['e8d8', 'e8f8', 'e8d7', 'e8f7']).toContain(res.bestMoveUci);
+  });
 });
 
 describe('win-probability, accuracy, and game review', () => {
@@ -149,10 +192,56 @@ describe('win-probability, accuracy, and game review', () => {
 
     expect(strongEst.sufficientMoves).toBe(true);
     expect(weakEst.sufficientMoves).toBe(true);
-    expect(strongEst.elo ?? 0).toBeGreaterThan((weakEst.elo ?? 0) + 500);
+    expect(strongEst.elo ?? 0).toBeGreaterThanOrEqual(2000);
+    expect(weakEst.elo ?? 0).toBeLessThan(1000);
+    expect(strongEst.elo ?? 0).toBeGreaterThan((weakEst.elo ?? 0) + 1000);
     expect(strongEst.low ?? 0).toBeLessThan(strongEst.elo ?? 0);
     expect(strongEst.high ?? 0).toBeGreaterThan(strongEst.elo ?? 0);
     expect(strongEst.tier).not.toBeNull();
+
+    // Early blunder followed by 10 garbage-time moves at -1000 must NOT inflate ACPL to ~2100.
+    const dilutedMoves = Array.from({ length: 32 }, (_, idx) => {
+      const isW = idx % 2 === 0;
+      const moveNum = Math.floor(idx / 2);
+      const before = moveNum < 4 ? 0 : moveNum === 4 ? 0 : -1000;
+      const after = moveNum < 4 ? -90 : moveNum === 4 ? -1000 : -1000;
+      return {
+        color: isW ? ('w' as const) : ('b' as const),
+        evalAfterWhiteCp: after,
+        evalBeforeMoverCp: isW ? before : -before,
+        evalAfterMoverCp: isW ? after : -after,
+        cpLoss: moveNum < 4 ? 90 : moveNum === 4 ? 600 : 0,
+        winProbLoss: moveNum < 4 ? 11 : moveNum === 4 ? 48 : 0,
+      };
+    });
+    const blunderEst = estimateSingleGameElo({
+      moves: dilutedMoves,
+      playerColor: 'w',
+      outcome: 'loss',
+    });
+    expect(blunderEst.sufficientMoves).toBe(true);
+    expect(blunderEst.analyzedMovesCount).toBe(5);
+    expect(blunderEst.elo ?? 9999).toBeLessThan(1000);
+
+    // Club-level game (~65 cp loss, ~9% wpLoss) lands around 1000-1600, not 1700-2100.
+    const clubMoves = Array.from({ length: 24 }, (_, idx) => ({
+      color: idx % 2 === 0 ? ('w' as const) : ('b' as const),
+      evalAfterWhiteCp: 0,
+      evalBeforeMoverCp: 20,
+      evalAfterMoverCp: -45,
+      cpLoss: 65,
+      winProbLoss: 7.5,
+      classification: idx % 6 === 0 ? ('mistake' as const) : ('inaccuracy' as const),
+    }));
+    const clubEst = estimateSingleGameElo({
+      moves: clubMoves,
+      playerColor: 'w',
+      outcome: 'draw',
+    });
+    expect(clubEst.elo ?? 0).toBeGreaterThanOrEqual(1000);
+    expect(clubEst.elo ?? 9999).toBeLessThanOrEqual(1600);
+    expect(clubEst.mistakes).toBe(4);
+    expect(clubEst.inaccuracies).toBe(8);
   });
 
   it('reviews a standard game with eval curve, accuracy, and depth', () => {
@@ -169,6 +258,9 @@ describe('win-probability, accuracy, and game review', () => {
     expect(report.moves).toHaveLength(7);
     expect(report.accuracy.w).toBeGreaterThan(report.accuracy.b);
     expect(report.moves[6]?.evalAfterWhiteCp).toBeGreaterThan(25_000);
+    expect(report.moves[0]?.evalBeforeMoverCp).toBeDefined();
+    expect(report.moves[0]?.evalAfterMoverCp).toBeDefined();
+    expect(report.moves[0]?.cpLoss).toBeGreaterThanOrEqual(0);
   });
 
   it('reviews a Hidden Queen game with belief vs truth evals and reveal/secret notes', () => {

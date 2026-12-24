@@ -312,9 +312,63 @@ describe('vs Bot and Post-Game Review UI', () => {
     });
     expect(screen.getByText(/Range:/i)).toBeInTheDocument();
     expect(screen.getByText(/ACPL/i)).toBeInTheDocument();
+    expect(screen.getByText(/blunders/i)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Game Review' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'View analysis' }));
     expect(screen.getByRole('heading', { name: 'Game Review' })).toBeInTheDocument();
+  });
+
+  it('re-runs the bot automatically after a Hidden Queen check rejection reveals the human queen', async () => {
+    // 1. e4 (White secret on e4) a6 2. d3 b6 3. Bg5 c6 4. Bf6:
+    // Bot tries 4... exf6 (rejected because it exposes Black's king on e8 to White's hidden queen on e4).
+    // The rejection publicly reveals White's queen on e4 without changing history.length,
+    // and the controller must immediately re-run the bot to pick a legal move (4... gxf6).
+    const botMoves = ['a7a6', 'b7b6', 'c7c6', 'e7f6', 'g7f6'];
+    let idx = 0;
+    const searchHQ = vi.fn().mockImplementation(() => {
+      const bestMoveUci = botMoves[idx++] ?? 'g7f6';
+      return Promise.resolve({
+        bestMoveUci,
+        scoreCp: 0,
+        depth: 2,
+        nodes: 100,
+      });
+    });
+    const worker = createMockWorker({ searchHiddenQueen: searchHQ });
+    const user = userEvent.setup();
+
+    render(
+      <GameProvider workerClient={worker}>
+        <Harness />
+      </GameProvider>,
+    );
+
+    await user.click(screen.getByRole('radio', { name: /Hidden Queen/i }));
+    await user.click(screen.getByRole('button', { name: 'vs Bot' }));
+    await user.click(screen.getByRole('button', { name: 'Start Hidden Queen' }));
+
+    const e2 = document.querySelector<HTMLButtonElement>('[data-square="e2"]');
+    expect(e2).not.toBeNull();
+    if (e2 !== null) await user.click(e2);
+    await user.click(screen.getByRole('button', { name: 'Confirm secret pawn' }));
+
+    const input = screen.getByLabelText('Enter move in standard algebraic notation');
+    const play = screen.getByRole('button', { name: 'Play' });
+
+    for (const san of ['e4', 'd3', 'Bg5', 'Bf6']) {
+      await user.type(input, san);
+      await user.click(play);
+      await waitFor(() => {
+        expect(input).not.toBeDisabled();
+      });
+    }
+
+    // Call 1..3: a6, b6, c6. Call 4: exf6 (REJECTED -> reveals White Queen!). Call 5: gxf6 (AUTO-RETRIED!).
+    await waitFor(() => {
+      expect(searchHQ).toHaveBeenCalledTimes(5);
+    });
+    expect(document.querySelector('[data-square="f6"]')?.getAttribute('aria-label')).toContain('Black Pawn');
+    expect(document.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toContain('White Queen');
   });
 });

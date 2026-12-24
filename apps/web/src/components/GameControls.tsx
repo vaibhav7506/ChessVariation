@@ -12,6 +12,7 @@ export function GameControls() {
     drawOfferFrom,
     confirmingResign,
     clock,
+    canUndo,
   } = snapshot;
   const isFinished = timeoutWinner !== null || view.status.status !== 'ongoing';
   const isActive = setupPhase === 'active';
@@ -44,6 +45,22 @@ export function GameControls() {
           </svg>
           <span>Flip board</span>
         </button>
+
+        {isActive && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canUndo}
+            onClick={() => {
+              dispatch({ type: 'undo' });
+            }}
+          >
+            <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M5.5 3.5L2.5 6.5l3 3M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Undo</span>
+          </button>
+        )}
 
         {isActive && !isFinished && (
           <button

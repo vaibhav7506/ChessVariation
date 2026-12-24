@@ -3,16 +3,9 @@ import { useMemo } from 'react';
 import { useGame } from '../game/GameContext.js';
 import { describeResult } from '../game/gameReducer.js';
 
-// Approximate anchors for the upgraded v2 bot tiers (exact Hard benchmark in README).
-const BOT_ANCHOR_ELO: Record<string, number> = {
-  easy: 1350,
-  medium: 1800,
-  hard: 2250,
-};
-
 export function GameOverBanner() {
   const { snapshot, dispatch, startReview } = useGame();
-  const { view, timeoutWinner, clock, review, knowYourElo, humanColor, botDifficulty } = snapshot;
+  const { view, timeoutWinner, clock, review, knowYourElo, humanColor } = snapshot;
 
   const isFinished = timeoutWinner !== null || view.status.status !== 'ongoing';
 
@@ -28,16 +21,13 @@ export function GameOverBanner() {
           : null;
     const outcome: 'win' | 'draw' | 'loss' =
       winner === null ? 'draw' : winner === humanColor ? 'win' : 'loss';
-    const opponentElo = BOT_ANCHOR_ELO[botDifficulty.id] ?? 1800;
 
     return estimateSingleGameElo({
       moves: review.report.moves,
       playerColor: humanColor,
       outcome,
-      opponentElo,
     });
   }, [
-    botDifficulty.id,
     humanColor,
     isFinished,
     knowYourElo,
@@ -100,10 +90,15 @@ export function GameOverBanner() {
               </div>
               <p className="elo-meta mono">
                 Accuracy {eloResult.accuracy?.toFixed(1)}% · ACPL {eloResult.acpl} ·{' '}
-                {eloResult.playerMovesCount} moves
+                d{review.report?.searchDepth ?? 0}
+              </p>
+              <p className="elo-meta mono">
+                {eloResult.analyzedMovesCount} scored moves · {eloResult.blunders} blunders ·{' '}
+                {eloResult.mistakes} mistakes · {eloResult.inaccuracies} inaccuracies
               </p>
               <p className="help-text">
-                Single-game estimate from move quality and result vs. our custom engine.
+                Estimated strictly from move-by-move engine analysis (depth{' '}
+                {review.report?.searchDepth ?? 0}, excluding already-decided positions).
                 Play multiple games for a tighter read.
               </p>
             </>

@@ -112,6 +112,10 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
   // Bot move orchestration (strictly sends PlayerView for Hidden Queen!)
   const baseState = getBaseState(state.activeState);
   const botColor = oppositeColor(state.humanColor);
+  const revealCount =
+    state.activeState.kind === 'hidden-queen'
+      ? state.activeState.state.publicVariantState.revealEvents.length
+      : 0;
   const shouldBotMove =
     state.screen === 'playing' &&
     state.setupPhase === 'active' &&
@@ -168,7 +172,14 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
       cancelled = true;
       client.cancel();
     };
-  }, [botColor, getClient, shouldBotMove, baseState.history.length]);
+  }, [
+    botColor,
+    getClient,
+    shouldBotMove,
+    baseState.history.length,
+    revealCount,
+    state.botRetryToken,
+  ]);
 
   const startReview = useCallback((openPanel = true) => {
     const current = stateRef.current;
@@ -197,8 +208,8 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
           history: base.history,
           startFen: START_FEN,
           ...(setupConfig !== undefined ? { setupConfig } : {}),
-          depth: isHQ ? 2 : 3,
-          timePerPlyMs: 350,
+          depth: isHQ ? 2 : current.knowYourElo ? 6 : 4,
+          timePerPlyMs: current.knowYourElo ? 400 : 350,
           sampleCount: 3,
         },
         (done, total) => {

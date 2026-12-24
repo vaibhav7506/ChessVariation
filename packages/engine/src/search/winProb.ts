@@ -58,6 +58,7 @@ export function averageAccuracy(losses: readonly number[]): number {
 export interface EloEstimateResult {
   readonly sufficientMoves: boolean;
   readonly playerMovesCount: number;
+  readonly analyzedMovesCount: number;
   readonly elo: number | null;
   readonly low: number | null;
   readonly high: number | null;
@@ -65,6 +66,9 @@ export interface EloEstimateResult {
   readonly acpl: number | null;
   readonly accuracy: number | null;
   readonly tier: string | null;
+  readonly blunders: number;
+  readonly mistakes: number;
+  readonly inaccuracies: number;
   readonly reason?: string;
 }
 
@@ -78,53 +82,80 @@ export function eloTierLabel(elo: number): string {
   return 'New to chess';
 }
 
+interface EloMoveSample {
+  readonly color: 'w' | 'b';
+  readonly evalAfterWhiteCp: number;
+  readonly evalBeforeMoverCp?: number;
+  readonly evalAfterMoverCp?: number;
+  readonly cpLoss?: number;
+  readonly winProbLoss: number;
+  readonly classification?: MoveClassification;
+}
+
 /**
- * Computes a rough single-game Elo estimate from reviewed moves (ACPL + accuracy)
- * blended with the game outcome against an anchored opponent rating.
- * Single-game estimates carry wide uncertainty; always present [low, high].
+ * Computes a single-game Elo estimate strictly from analyzed move quality
+ * (same-move centipawn loss, win-probability accuracy, and error counts).
+ *
+ * Positions that were already completely decided (|eval| >= 750 cp before the
+ * move) are excluded when enough competitive moves remain so losing garbage-time
+ * moves cannot artificially dilute ACPL to ~0. No artificial anchor pull toward
+ * an opponent's rating is applied.
  */
 export function estimateSingleGameElo(params: {
-  readonly moves: readonly {
-    readonly color: 'w' | 'b';
-    readonly evalAfterWhiteCp: number;
-    readonly winProbLoss: number;
-  }[];
+  readonly moves: readonly EloMoveSample[];
   readonly playerColor: 'w' | 'b';
   readonly outcome: 'win' | 'draw' | 'loss';
-  readonly opponentElo: number;
+  readonly opponentElo?: number;
   readonly minMoves?: number;
 }): EloEstimateResult {
   const minMoves = params.minMoves ?? 6;
-  const cpLosses: number[] = [];
-  const wpLosses: number[] = [];
+  const allSamples: {
+    beforeCp: number;
+    cpLoss: number;
+    wpLoss: number;
+    classification: MoveClassification;
+  }[] = [];
 
   for (let i = 0; i < params.moves.length; i++) {
     const move = params.moves[i];
     if (move === undefined || move.color !== params.playerColor) {
       continue;
     }
+
     const prevWhiteCp =
       i > 0 ? (params.moves[i - 1]?.evalAfterWhiteCp ?? 0) : 25;
     const beforeCp =
-      params.playerColor === 'w' ? prevWhiteCp : -prevWhiteCp;
+      move.evalBeforeMoverCp !== undefined
+        ? move.evalBeforeMoverCp
+        : params.playerColor === 'w'
+          ? prevWhiteCp
+          : -prevWhiteCp;
     const afterCp =
-      params.playerColor === 'w'
-        ? move.evalAfterWhiteCp
-        : -move.evalAfterWhiteCp;
+      move.evalAfterMoverCp !== undefined
+        ? move.evalAfterMoverCp
+        : params.playerColor === 'w'
+          ? move.evalAfterWhiteCp
+          : -move.evalAfterWhiteCp;
 
-    // Clamp extreme mate swings so a single missed mate does not skew the entire game.
-    const clampedBefore = Math.max(-1000, Math.min(1000, beforeCp));
-    const clampedAfter = Math.max(-1000, Math.min(1000, afterCp));
-    const cpLoss = Math.min(500, Math.max(0, clampedBefore - clampedAfter));
-    cpLosses.push(cpLoss);
-    wpLosses.push(move.winProbLoss);
+    const clampedBefore = Math.max(-1200, Math.min(1200, beforeCp));
+    const clampedAfter = Math.max(-1200, Math.min(1200, afterCp));
+    const cpLoss =
+      move.cpLoss !== undefined
+        ? Math.min(600, Math.max(0, move.cpLoss))
+        : Math.min(600, Math.max(0, clampedBefore - clampedAfter));
+    const wpLoss = Math.max(0, move.winProbLoss);
+    const classification =
+      move.classification ?? classifyMoveByWinProbLoss(wpLoss, wpLoss <= 2);
+
+    allSamples.push({ beforeCp, cpLoss, wpLoss, classification });
   }
 
-  const playerMovesCount = cpLosses.length;
+  const playerMovesCount = allSamples.length;
   if (playerMovesCount < minMoves) {
     return {
       sufficientMoves: false,
       playerMovesCount,
+      analyzedMovesCount: 0,
       elo: null,
       low: null,
       high: null,
@@ -132,32 +163,57 @@ export function estimateSingleGameElo(params: {
       acpl: null,
       accuracy: null,
       tier: null,
+      blunders: 0,
+      mistakes: 0,
+      inaccuracies: 0,
       reason: `Play at least ${minMoves} moves for a single-game Elo estimate.`,
     };
   }
 
-  let cpSum = 0;
-  for (const loss of cpLosses) {
-    cpSum += loss;
+  // Count error tags across the whole game for full transparency.
+  let blunders = 0;
+  let mistakes = 0;
+  let inaccuracies = 0;
+  for (const s of allSamples) {
+    if (s.classification === 'blunder') blunders++;
+    else if (s.classification === 'mistake') mistakes++;
+    else if (s.classification === 'inaccuracy') inaccuracies++;
   }
-  const acpl = Math.round(cpSum / playerMovesCount);
+
+  // Exclude already-decided garbage-time positions (|eval| >= 600cp before move)
+  // so repeated post-blunder moves don't record ~0 wpLoss/cpLoss and inflate the rating.
+  // Keep competitive moves even when fewer than minMoves remain (e.g., player hung
+  // their queen on move 3 and played on); only fall back if zero moves were contested.
+  const competitive = allSamples.filter((s) => Math.abs(s.beforeCp) < 600);
+  const scored = competitive.length > 0 ? competitive : allSamples;
+
+  let cpSum = 0;
+  const wpLosses: number[] = [];
+  for (const s of scored) {
+    cpSum += s.cpLoss;
+    wpLosses.push(s.wpLoss);
+  }
+  const acpl = Math.round(cpSum / scored.length);
   const accuracy = averageAccuracy(wpLosses);
 
-  // Smooth exponential ACPL -> Elo mapping calibrated to typical online game ratings.
-  const acplElo = 2600 * Math.exp(-0.0085 * acpl);
-  const resultDelta =
-    params.outcome === 'win' ? 140 : params.outcome === 'draw' ? 0 : -110;
-  const resultAnchor = params.opponentElo + resultDelta;
+  // Calibrated purely from move quality across the full beginner-to-master range:
+  //   ACPL 0 -> ~2600, 20 -> ~2150, 35 -> ~1865, 55 -> ~1540, 80 -> ~1215, 110 -> ~915, 150 -> ~625
+  const acplElo = 2600 * Math.exp(-0.0095 * acpl);
+  //   Acc 100% -> ~2650, 90% -> ~2060, 80% -> ~1580, 70% -> ~1200, 60% -> ~900, 50% -> ~680
+  const accElo = 350 + 2300 * Math.pow(accuracy / 100, 2.8);
 
-  const blended = 0.7 * acplElo + 0.3 * resultAnchor;
-  const rounded = Math.round(Math.max(400, Math.min(2700, blended)) / 10) * 10;
-  const margin = Math.max(140, Math.round(240 - Math.min(playerMovesCount, 30) * 3));
+  const resultNudge =
+    params.outcome === 'win' ? 40 : params.outcome === 'draw' ? 0 : -40;
+  const raw = 0.55 * acplElo + 0.45 * accElo + resultNudge;
+  const rounded = Math.round(Math.max(400, Math.min(2700, raw)) / 10) * 10;
+  const margin = Math.max(140, Math.round(250 - Math.min(scored.length, 32) * 3));
   const low = Math.max(300, rounded - margin);
   const high = Math.min(2800, rounded + margin);
 
   return {
     sufficientMoves: true,
     playerMovesCount,
+    analyzedMovesCount: scored.length,
     elo: rounded,
     low,
     high,
@@ -165,5 +221,8 @@ export function estimateSingleGameElo(params: {
     acpl,
     accuracy,
     tier: eloTierLabel(rounded),
+    blunders,
+    mistakes,
+    inaccuracies,
   };
 }

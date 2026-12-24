@@ -216,16 +216,14 @@ export class FastPosition {
       typeof state.variantState === 'object'
     ) {
       const vs = state.variantState as {
-        whiteSecretPieceId?: string | null;
-        blackSecretPieceId?: string | null;
-        whiteRevealed?: boolean;
-        blackRevealed?: boolean;
+        secrets?: { w?: string; b?: string };
+        revealed?: { w?: boolean; b?: boolean };
       };
-      if (vs.whiteRevealed !== true && typeof vs.whiteSecretPieceId === 'string') {
-        wSecretId = vs.whiteSecretPieceId;
+      if (vs.revealed?.w !== true && typeof vs.secrets?.w === 'string') {
+        wSecretId = vs.secrets.w;
       }
-      if (vs.blackRevealed !== true && typeof vs.blackSecretPieceId === 'string') {
-        bSecretId = vs.blackSecretPieceId;
+      if (vs.revealed?.b !== true && typeof vs.secrets?.b === 'string') {
+        bSecretId = vs.secrets.b;
       }
     }
 

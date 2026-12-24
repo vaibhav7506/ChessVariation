@@ -58,6 +58,15 @@ export type ActiveFullState =
     };
 
 /**
+ * Internal undo entry holding the exact pre-action FullState (never exposed
+ * in PublicGameSnapshot or PlayerView).
+ */
+interface UndoSnapshot {
+  readonly activeState: ActiveFullState;
+  readonly clockRemainingMs: Readonly<Record<Color, number>> | null;
+}
+
+/**
  * Authoritative local state held inside the controller module only.
  * React components consume `toPublicSnapshot(state)` which exposes ONLY `PlayerView`.
  */
@@ -70,6 +79,7 @@ export interface ControllerState {
   readonly botDifficulty: BotDifficultyConfig;
   readonly botThinking: boolean;
   readonly botError: string | null;
+  readonly botRetryToken: number;
   readonly setupPhase: SetupPhase;
   readonly selectedSetupPawn: Square | null;
   readonly whiteSecretPick: PieceId | null;
@@ -77,6 +87,7 @@ export interface ControllerState {
   readonly remindMeEnabled: boolean;
   readonly peeking: boolean;
   readonly activeState: ActiveFullState;
+  readonly undoStack: readonly UndoSnapshot[];
   readonly legalMoves: readonly Move[];
   readonly selectedSquare: Square | null;
   readonly focusedSquare: Square;
@@ -119,6 +130,7 @@ export type GameAction =
   | { readonly type: 'set-focus-square'; readonly square: Square }
   | { readonly type: 'clear-selection' }
   | { readonly type: 'flip-board' }
+  | { readonly type: 'undo' }
   | { readonly type: 'request-resign' }
   | { readonly type: 'cancel-resign' }
   | { readonly type: 'confirm-resign' }
@@ -319,6 +331,7 @@ export function createInitialControllerState(): ControllerState {
     botDifficulty: DEFAULT_BOT_DIFFICULTY,
     botThinking: false,
     botError: null,
+    botRetryToken: 0,
     setupPhase: 'active',
     selectedSetupPawn: null,
     whiteSecretPick: null,
@@ -326,6 +339,7 @@ export function createInitialControllerState(): ControllerState {
     remindMeEnabled: false,
     peeking: false,
     activeState: { kind: 'standard', state: std },
+    undoStack: [],
     legalMoves: getLegalMoves(std, standardRuleset),
     selectedSquare: null,
     focusedSquare: algebraicToSquare('e2'),
@@ -391,6 +405,13 @@ function advanceClockOnMove(
   };
 }
 
+function captureUndoSnapshot(state: ControllerState): UndoSnapshot {
+  return {
+    activeState: state.activeState,
+    clockRemainingMs: state.clock ? { ...state.clock.remainingMs } : null,
+  };
+}
+
 function commitMove(
   state: ControllerState,
   move: Move,
@@ -420,6 +441,8 @@ function commitMove(
       legalMoves: getLegalForActive(applied.active),
       selectedSquare: null,
       pendingPromotion: null,
+      botThinking: false,
+      botRetryToken: state.botRetryToken + 1,
       peeking: false,
       announcement: applied.message,
       sanError: applied.message,
@@ -438,6 +461,7 @@ function commitMove(
   return {
     ...state,
     activeState: nextActive,
+    undoStack: [...state.undoStack, captureUndoSnapshot(state)],
     legalMoves: nextLegal,
     selectedSquare: null,
     focusedSquare: move.to,
@@ -515,6 +539,7 @@ export function gameReducer(
           botDifficulty,
           botThinking: false,
           botError: null,
+          botRetryToken: 0,
           setupPhase: botWhitePick !== null ? 'pick-black' : 'pick-white',
           selectedSetupPawn: null,
           whiteSecretPick: botWhitePick,
@@ -522,6 +547,7 @@ export function gameReducer(
           remindMeEnabled: false,
           peeking: false,
           activeState: { kind: 'standard', state: baseStd },
+          undoStack: [],
           legalMoves: [],
           selectedSquare: null,
           focusedSquare: algebraicToSquare(botWhitePick !== null ? 'e7' : 'e2'),
@@ -549,6 +575,7 @@ export function gameReducer(
         botDifficulty,
         botThinking: false,
         botError: null,
+        botRetryToken: 0,
         setupPhase: 'active',
         selectedSetupPawn: null,
         whiteSecretPick: null,
@@ -556,6 +583,7 @@ export function gameReducer(
         remindMeEnabled: false,
         peeking: false,
         activeState: { kind: 'standard', state: baseStd },
+        undoStack: [],
         legalMoves: getLegalMoves(baseStd, standardRuleset),
         selectedSquare: null,
         focusedSquare: algebraicToSquare('e2'),
@@ -797,6 +825,7 @@ export function gameReducer(
         return {
           ...state,
           activeState: nextActive,
+          undoStack: [...state.undoStack, captureUndoSnapshot(state)],
           legalMoves: getLegalForActive(nextActive),
           selectedSquare: null,
           focusedSquare: lastRec.move.to,
@@ -863,6 +892,61 @@ export function gameReducer(
     case 'flip-board':
       return { ...state, flipped: !state.flipped };
 
+    case 'undo': {
+      if (state.setupPhase !== 'active' || state.undoStack.length === 0) {
+        return state;
+      }
+      const curTurn = getBaseState(state.activeState).turn;
+      // In vs-bot games, step back 2 plies when it is the human's turn after the
+      // bot replied so the player gets their own move back instead of handing it
+      // straight back to the bot.
+      const popCount =
+        state.opponentType === 'bot' &&
+        !isGameFinished(state) &&
+        curTurn === state.humanColor &&
+        state.undoStack.length >= 2
+          ? 2
+          : 1;
+      const targetIdx = Math.max(0, state.undoStack.length - popCount);
+      const snap = state.undoStack[targetIdx];
+      if (snap === undefined) {
+        return state;
+      }
+      const restoredBase = getBaseState(snap.activeState);
+      const restoredClock: ClockState | null =
+        state.clock !== null && snap.clockRemainingMs !== null
+          ? {
+              config: state.clock.config,
+              remainingMs: { ...snap.clockRemainingMs },
+              running: restoredBase.history.length > 0 && restoredBase.status.status === 'ongoing',
+              lastTickAt:
+                restoredBase.history.length > 0 && restoredBase.status.status === 'ongoing'
+                  ? Date.now()
+                  : null,
+            }
+          : state.clock;
+
+      return {
+        ...state,
+        activeState: snap.activeState,
+        undoStack: state.undoStack.slice(0, targetIdx),
+        legalMoves: getLegalForActive(snap.activeState),
+        selectedSquare: null,
+        pendingPromotion: null,
+        botThinking: false,
+        botError: null,
+        botRetryToken: state.botRetryToken + 1,
+        peeking: false,
+        drawOfferFrom: null,
+        confirmingResign: false,
+        timeoutWinner: null,
+        sanError: null,
+        clock: restoredClock,
+        review: EMPTY_REVIEW,
+        announcement: `Move undone. ${colorLabel(restoredBase.turn)} to move.`,
+      };
+    }
+
     case 'request-resign':
       if (state.setupPhase !== 'active' || isGameFinished(state)) {
         return state;
@@ -885,6 +969,7 @@ export function gameReducer(
       return {
         ...state,
         activeState: nextActive,
+        undoStack: [...state.undoStack, captureUndoSnapshot(state)],
         legalMoves: [],
         selectedSquare: null,
         pendingPromotion: null,
@@ -919,6 +1004,7 @@ export function gameReducer(
       return {
         ...state,
         activeState: nextActive,
+        undoStack: [...state.undoStack, captureUndoSnapshot(state)],
         legalMoves: [],
         selectedSquare: null,
         pendingPromotion: null,
@@ -1129,6 +1215,7 @@ export function toPublicSnapshot(state: ControllerState): PublicGameSnapshot {
     timeoutWinner: state.timeoutWinner,
     announcement: state.announcement,
     sanError: state.sanError,
+    canUndo: state.setupPhase === 'active' && state.undoStack.length > 0,
     review: state.review,
   };
 }

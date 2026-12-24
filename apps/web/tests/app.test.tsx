@@ -46,6 +46,15 @@ describe('Standard chess UI & pass-and-play', () => {
     expect(
       screen.getByText(/Black Pawn e7 to e5 \(e5\)\./i),
     ).toBeInTheDocument();
+
+    // Undo button steps back 1 ply in pass-and-play
+    const undoBtn = screen.getByRole('button', { name: 'Undo' });
+    expect(undoBtn).toBeEnabled();
+    await user.click(undoBtn);
+    expect(getSquare('e7')).toHaveAttribute('aria-label', expect.stringContaining('Black Pawn'));
+    expect(getSquare('e5')).not.toHaveAttribute('aria-label', expect.stringContaining('Black Pawn'));
+    await user.click(undoBtn);
+    expect(undoBtn).toBeDisabled();
   });
 
   it('supports keyboard square navigation and Escape cancel', async () => {

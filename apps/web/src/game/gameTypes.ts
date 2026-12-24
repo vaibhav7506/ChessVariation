@@ -104,5 +104,6 @@ export interface PublicGameSnapshot {
   readonly timeoutWinner: Color | null;
   readonly announcement: string;
   readonly sanError: string | null;
+  readonly canUndo: boolean;
   readonly review: ReviewUiState;
 }

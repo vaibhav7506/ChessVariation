@@ -24,6 +24,12 @@ export interface ReviewedMove {
   readonly fenAfter: string;
   /** Centipawn evaluation after the move from White's perspective ("the truth"). */
   readonly evalAfterWhiteCp: number;
+  /** Centipawn evaluation BEFORE the move from the mover's perspective (matched depth). */
+  readonly evalBeforeMoverCp?: number;
+  /** Centipawn evaluation AFTER the move from the mover's perspective (matched depth). */
+  readonly evalAfterMoverCp?: number;
+  /** Same-move centipawn loss (>= 0, 0 when the played move matches engine best). */
+  readonly cpLoss?: number;
   /** Win probability after the move from White's perspective [0..100]. */
   readonly winProbAfterWhite: number;
   /** In Hidden Queen mode, evaluation averaged over the mover's PlayerView belief. */
@@ -234,8 +240,8 @@ function reviewGeneric<
 
     const nextState = applyMove(state, rec.move, ruleset);
     const postSearch = searchBestMove(nextState, ruleset, {
-      maxDepth: Math.max(1, depth - 1),
-      timeLimitMs: Math.max(150, Math.floor(timePerPlyMs * 0.6)),
+      maxDepth: depth,
+      timeLimitMs: Math.max(150, Math.floor(timePerPlyMs * 0.85)),
       useBook: false,
       ...(options.shouldCancel !== undefined
         ? { shouldCancel: options.shouldCancel }
@@ -249,10 +255,17 @@ function reviewGeneric<
     const winProbAfterWhite = cpToWinProb(evalAfterWhiteCp);
 
     const isBest = preSearch.bestMoveUci === rec.uci;
-    const winProbLoss = Math.max(
-      0,
-      Math.round((winProbBeforeMover - winProbAfterMover) * 10) / 10,
-    );
+    const clampedBefore = Math.max(-1200, Math.min(1200, evalBeforeMoverCp));
+    const clampedAfter = Math.max(-1200, Math.min(1200, evalAfterMoverCp));
+    const cpLoss = isBest
+      ? 0
+      : Math.min(600, Math.max(0, Math.round(clampedBefore - clampedAfter)));
+    const winProbLoss = isBest
+      ? 0
+      : Math.max(
+          0,
+          Math.round((winProbBeforeMover - winProbAfterMover) * 10) / 10,
+        );
     const classification = classifyMoveByWinProbLoss(winProbLoss, isBest);
 
     losses[mover].push(winProbLoss);
@@ -265,6 +278,9 @@ function reviewGeneric<
       uci: rec.uci,
       fenAfter: formatFen(nextState),
       evalAfterWhiteCp,
+      evalBeforeMoverCp,
+      evalAfterMoverCp,
+      cpLoss,
       winProbAfterWhite,
       ...(beliefEvalAfterWhiteCp !== undefined ? { beliefEvalAfterWhiteCp } : {}),
       bestMoveUci: preSearch.bestMoveUci,

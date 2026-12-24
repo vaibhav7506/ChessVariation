@@ -185,6 +185,9 @@ export function searchHiddenQueenFromView(
   const scoreSums = new Map<string, { move: Move; sum: number; count: number }>();
   let totalNodes = 0;
   let minDepth = options.maxDepth;
+  let fallbackMove: Move | null = null;
+  let fallbackUci: string | null = null;
+  let fallbackScore = 0;
 
   for (const enemySecretId of sampledEnemyIds) {
     if (options.shouldCancel?.() === true) {
@@ -201,6 +204,12 @@ export function searchHiddenQueenFromView(
     totalNodes += res.nodes;
     minDepth = Math.min(minDepth, res.depth);
 
+    if (fallbackMove === null && res.bestMove !== null && res.bestMoveUci !== null) {
+      fallbackMove = res.bestMove;
+      fallbackUci = res.bestMoveUci;
+      fallbackScore = res.scoreCp;
+    }
+
     for (const sm of res.rootScores) {
       const prev = scoreSums.get(sm.uci);
       if (prev === undefined) {
@@ -214,10 +223,10 @@ export function searchHiddenQueenFromView(
 
   if (scoreSums.size === 0) {
     return {
-      bestMove: null,
-      bestMoveUci: null,
-      scoreCp: 0,
-      depth: 0,
+      bestMove: fallbackMove,
+      bestMoveUci: fallbackUci,
+      scoreCp: fallbackScore,
+      depth: fallbackMove !== null ? Math.max(0, minDepth) : 0,
       nodes: totalNodes,
       sampleCount: sampledEnemyIds.length,
       candidateCount,
