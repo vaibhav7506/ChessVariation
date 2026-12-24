@@ -26,9 +26,9 @@ export interface BotDifficultyConfig {
 }
 
 export const BOT_DIFFICULTIES: readonly BotDifficultyConfig[] = [
-  { id: 'easy', label: 'Easy (depth 2)', maxDepth: 2, timeLimitMs: 300, sampleCount: 3 },
-  { id: 'medium', label: 'Medium (depth 5)', maxDepth: 5, timeLimitMs: 700, sampleCount: 4 },
-  { id: 'hard', label: 'Hard (1.5s, d8–10 avg)', maxDepth: 12, timeLimitMs: 1500, sampleCount: 5 },
+  { id: 'easy', label: 'Easy (depth 2)', maxDepth: 2, timeLimitMs: 300, sampleCount: 2 },
+  { id: 'medium', label: 'Medium (depth 5)', maxDepth: 5, timeLimitMs: 900, sampleCount: 3 },
+  { id: 'hard', label: 'Hard (1.8s, d8–10 avg)', maxDepth: 12, timeLimitMs: 1800, sampleCount: 3 },
 ];
 
 export type SetupPhase =

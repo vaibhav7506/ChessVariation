@@ -15,7 +15,7 @@ import type {
   PlayerView,
 } from '../types.js';
 import { computePositionKey } from '../zobrist.js';
-import { searchBestMove, type SearchOptions } from './search.js';
+import { evaluateRootMoves, searchBestMove, type SearchOptions } from './search.js';
 
 export interface DeterminizeOptions extends SearchOptions {
   readonly sampleCount?: number;
@@ -58,26 +58,43 @@ export function getCandidateEnemyPawns(
   return candidates;
 }
 
-function sampleWithoutReplacement<T>(
-  items: readonly T[],
-  count: number,
-  seed: number,
-): T[] {
-  if (items.length <= count) {
-    return items.slice();
-  }
-  const copy = items.slice();
-  const rng = createRng(seed);
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const a = copy[i];
-    const b = copy[j];
-    if (a !== undefined && b !== undefined) {
-      copy[i] = b;
-      copy[j] = a;
+function getCandidateEnemyPawnsWithFiles(
+  view: PlayerView<HiddenQueenPublicVariantState, HiddenQueenViewerSecret>,
+  enemy: Color,
+): { id: PieceId; centrality: number }[] {
+  const candidates: { id: PieceId; centrality: number }[] = [];
+  for (let sq = 0; sq < SQUARE_COUNT; sq++) {
+    const piece = view.board[sq];
+    if (piece?.color === enemy && piece.role === 'p') {
+      const f = fileOf(sq);
+      const centrality = 3.5 - Math.abs(f - 3.5);
+      candidates.push({ id: piece.id, centrality });
     }
   }
-  return copy.slice(0, count);
+  return candidates;
+}
+
+/**
+ * Samples candidate enemy pawns weighted gently toward central files (d/e/c/f)
+ * where humans most commonly hide their secret queen.
+ */
+function sampleEnemyPawns(
+  view: PlayerView<HiddenQueenPublicVariantState, HiddenQueenViewerSecret>,
+  enemy: Color,
+  count: number,
+  seed: number,
+): PieceId[] {
+  const weighted = getCandidateEnemyPawnsWithFiles(view, enemy);
+  if (weighted.length <= count) {
+    return weighted.map((c) => c.id);
+  }
+  const rng = createRng(seed);
+  const scored = weighted.map((c) => ({
+    id: c.id,
+    priority: c.centrality * 0.45 + rng() * 1.4,
+  }));
+  scored.sort((a, b) => b.priority - a.priority);
+  return scored.slice(0, count).map((c) => c.id);
 }
 
 function buildDeterminizedState(
@@ -168,21 +185,32 @@ export function searchHiddenQueenFromView(
     if (candidates.length === 0) {
       sampledEnemyIds = ['none' as PieceId];
     } else {
-      const targetSamples = options.sampleCount ?? 4;
-      sampledEnemyIds = sampleWithoutReplacement(
-        candidates,
+      const targetSamples = options.sampleCount ?? 3;
+      sampledEnemyIds = sampleEnemyPawns(
+        view,
+        enemy,
         targetSamples,
         options.seed ?? view.moveCount * 31 + 17,
       );
     }
   }
 
-  const perSampleTime = Math.max(
-    120,
-    Math.floor((options.timeLimitMs ?? 1600) / Math.max(1, sampledEnemyIds.length)),
+  const totalBudget = options.timeLimitMs ?? 1800;
+  // Two-stage determinization:
+  //   Stage 1 (~65% budget): run full-speed PVS on each sampled world to discover
+  //     strong exact candidate moves (eliminates PVS fail-low tie corruption).
+  //   Stage 2 (~35% budget): if worlds disagree on the best move, evaluate ONLY
+  //     the discovered candidate moves with full (-INF, +INF) windows across every
+  //     sampled world and pick the strongest risk-adjusted move (0.8*mean + 0.2*min).
+  const stage1Total = sampledEnemyIds.length > 1 ? Math.floor(totalBudget * 0.65) : totalBudget;
+  const perSampleStage1 = Math.max(
+    140,
+    Math.floor(stage1Total / Math.max(1, sampledEnemyIds.length)),
   );
 
-  const scoreSums = new Map<string, { move: Move; sum: number; count: number }>();
+  const worlds: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>[] = [];
+  const candidateMap = new Map<string, Move>();
+  const firstWorldScores = new Map<string, number[]>();
   let totalNodes = 0;
   let minDepth = options.maxDepth;
   let fallbackMove: Move | null = null;
@@ -194,9 +222,12 @@ export function searchHiddenQueenFromView(
       break;
     }
     const world = buildDeterminizedState(view, ownColor, enemySecretId);
+    worlds.push(world);
+
     const res = searchBestMove(world, hiddenQueenRuleset, {
       maxDepth: options.maxDepth,
-      timeLimitMs: perSampleTime,
+      timeLimitMs: perSampleStage1,
+      useBook: false,
       ...(options.shouldCancel !== undefined
         ? { shouldCancel: options.shouldCancel }
         : {}),
@@ -204,24 +235,28 @@ export function searchHiddenQueenFromView(
     totalNodes += res.nodes;
     minDepth = Math.min(minDepth, res.depth);
 
-    if (fallbackMove === null && res.bestMove !== null && res.bestMoveUci !== null) {
-      fallbackMove = res.bestMove;
-      fallbackUci = res.bestMoveUci;
-      fallbackScore = res.scoreCp;
+    if (res.bestMove !== null && res.bestMoveUci !== null) {
+      if (fallbackMove === null) {
+        fallbackMove = res.bestMove;
+        fallbackUci = res.bestMoveUci;
+        fallbackScore = res.scoreCp;
+      }
+      candidateMap.set(res.bestMoveUci, res.bestMove);
+      const list = firstWorldScores.get(res.bestMoveUci) ?? [];
+      list.push(res.scoreCp);
+      firstWorldScores.set(res.bestMoveUci, list);
     }
 
+    // Also include any exact runner-up move (never PVS fail-low bounds!).
     for (const sm of res.rootScores) {
-      const prev = scoreSums.get(sm.uci);
-      if (prev === undefined) {
-        scoreSums.set(sm.uci, { move: sm.move, sum: sm.scoreCp, count: 1 });
-      } else {
-        prev.sum += sm.scoreCp;
-        prev.count += 1;
+      if (sm.exact === true && candidateMap.size < 5) {
+        candidateMap.set(sm.uci, sm.move);
       }
     }
   }
 
-  if (scoreSums.size === 0) {
+  const candidateUcis = Array.from(candidateMap.keys());
+  if (candidateUcis.length === 0) {
     return {
       bestMove: fallbackMove,
       bestMoveUci: fallbackUci,
@@ -233,18 +268,71 @@ export function searchHiddenQueenFromView(
     };
   }
 
-  let bestEntry: { move: Move; avg: number; uci: string } | null = null;
-  for (const [uci, data] of scoreSums.entries()) {
-    const avg = data.sum / data.count;
-    if (bestEntry === null || avg > bestEntry.avg) {
-      bestEntry = { move: data.move, avg, uci };
+  // Single-world or unanimous agreement: no need for Stage 2 re-evaluation.
+  if (worlds.length <= 1 || candidateUcis.length === 1) {
+    const onlyUci = candidateUcis[0] ?? fallbackUci;
+    const onlyMove = (onlyUci !== null ? candidateMap.get(onlyUci) : undefined) ?? fallbackMove;
+    const scores = onlyUci !== null ? firstWorldScores.get(onlyUci) : undefined;
+    const avg =
+      scores !== undefined && scores.length > 0
+        ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
+        : fallbackScore;
+    return {
+      bestMove: onlyMove,
+      bestMoveUci: onlyUci,
+      scoreCp: avg,
+      depth: minDepth,
+      nodes: totalNodes,
+      sampleCount: sampledEnemyIds.length,
+      candidateCount,
+    };
+  }
+
+  // Stage 2: true full-window evaluation of each candidate across every sampled world.
+  const stage2Budget = Math.max(200, totalBudget - stage1Total);
+  const perWorldStage2 = Math.max(120, Math.floor(stage2Budget / worlds.length));
+  const stage2Depth = Math.max(2, Math.min(options.maxDepth, minDepth > 0 ? minDepth : 4));
+  const exactByUci = new Map<string, number[]>();
+
+  for (const world of worlds) {
+    if (options.shouldCancel?.() === true) {
+      break;
+    }
+    const evalRes = evaluateRootMoves(world, hiddenQueenRuleset, candidateUcis, {
+      maxDepth: stage2Depth,
+      timeLimitMs: perWorldStage2,
+      ...(options.shouldCancel !== undefined
+        ? { shouldCancel: options.shouldCancel }
+        : {}),
+    });
+    totalNodes += evalRes.nodes;
+    for (const sm of evalRes.scores) {
+      const list = exactByUci.get(sm.uci) ?? [];
+      list.push(sm.scoreCp);
+      exactByUci.set(sm.uci, list);
+    }
+  }
+
+  let bestEntry: { move: Move; uci: string; score: number; avg: number } | null = null;
+  for (const uci of candidateUcis) {
+    const move = candidateMap.get(uci);
+    if (move === undefined) continue;
+    const scores = exactByUci.get(uci) ?? firstWorldScores.get(uci);
+    if (scores === undefined || scores.length === 0) continue;
+    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    const worst = Math.min(...scores);
+    // Gentle risk-averse aggregation so a move that hangs the queen in one world
+    // is cleanly beaten by a solid move that holds up across all sampled worlds.
+    const combined = 0.8 * avg + 0.2 * worst;
+    if (bestEntry === null || combined > bestEntry.score) {
+      bestEntry = { move, uci, score: combined, avg };
     }
   }
 
   return {
-    bestMove: bestEntry?.move ?? null,
-    bestMoveUci: bestEntry?.uci ?? null,
-    scoreCp: Math.round(bestEntry?.avg ?? 0),
+    bestMove: bestEntry?.move ?? fallbackMove,
+    bestMoveUci: bestEntry?.uci ?? fallbackUci,
+    scoreCp: Math.round(bestEntry?.avg ?? fallbackScore),
     depth: minDepth,
     nodes: totalNodes,
     sampleCount: sampledEnemyIds.length,

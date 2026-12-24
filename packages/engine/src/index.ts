@@ -67,7 +67,7 @@ export type {
   ReviewOptions,
   SecretChoiceNote,
 } from './search/review.js';
-export { MATE_SCORE, searchBestMove } from './search/search.js';
+export { evaluateRootMoves, MATE_SCORE, searchBestMove } from './search/search.js';
 export type { ScoredMove, SearchOptions, SearchResult } from './search/search.js';
 export { MAGNUS_BOOK_META } from './search/magnusBookData.js';
 export type { BookMoveTuple } from './search/magnusBookData.js';

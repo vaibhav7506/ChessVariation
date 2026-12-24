@@ -9,6 +9,7 @@ import {
   cpToWinProb,
   createGame,
   estimateSingleGameElo,
+  evaluateRootMoves,
   getCandidateEnemyPawns,
   hiddenQueenRuleset,
   lookupMagnusBookMove,
@@ -138,6 +139,51 @@ describe('Hidden Queen determinized bot (PlayerView only)', () => {
     expect(res.bestMoveUci).not.toBeNull();
     // Black can either step off the e-file or brilliantly reveal its own secret a7 pawn to block with Qa7-e7.
     expect(['e8d8', 'e8f8', 'e8d7', 'e8f7', 'a7e7']).toContain(res.bestMoveUci);
+  });
+
+  it('never marks PVS fail-low blunders as exact ties and evaluates HQ candidates with full windows', () => {
+    let m = createGame(hiddenQueenRuleset, {
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-d7'),
+      },
+    });
+    for (const [f, t] of [
+      ['e2', 'e4'],
+      ['c7', 'c5'],
+      ['g1', 'f3'],
+      ['b8', 'c6'],
+      ['d2', 'd4'],
+      ['c5', 'd4'],
+      ['f3', 'd4'],
+      ['e7', 'e6'],
+      ['b1', 'c3'],
+      ['g8', 'f6'],
+    ] as const) {
+      m = applyMove(
+        m,
+        { from: algebraicToSquare(f), to: algebraicToSquare(t) },
+        hiddenQueenRuleset,
+      );
+    }
+
+    const r = searchBestMove(m, hiddenQueenRuleset, {
+      maxDepth: 4,
+      timeLimitMs: 1200,
+    });
+    const e4e6 = r.rootScores.find((sm) => sm.uci === 'e4e6');
+    // Fail-low bound must never masquerade as an exact best score.
+    if (e4e6 !== undefined) {
+      expect(e4e6.exact).toBe(false);
+    }
+
+    const exactCheck = evaluateRootMoves(m, hiddenQueenRuleset, ['e4e6', 'd4c6'], {
+      maxDepth: 4,
+      timeLimitMs: 1000,
+    });
+    const exactE4E6 = exactCheck.scores.find((s) => s.uci === 'e4e6');
+    expect(exactE4E6?.exact).toBe(true);
+    expect(exactE4E6?.scoreCp ?? 0).toBeLessThan(-200);
   });
 });
 

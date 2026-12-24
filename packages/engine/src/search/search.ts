@@ -34,6 +34,8 @@ export interface ScoredMove {
   readonly move: Move;
   readonly uci: string;
   readonly scoreCp: number;
+  /** True when scoreCp came from a full-window search rather than a PVS fail-low bound. */
+  readonly exact?: boolean;
 }
 
 export interface SearchResult {
@@ -628,12 +630,15 @@ export function searchBestMove<
         legalIdx++;
 
         let score: number;
+        let isExact = true;
         if (legalIdx === 1) {
           score = -negamax(ss, depth - 1, -beta, -localAlpha, 1, true);
         } else {
           score = -negamax(ss, depth - 1, -localAlpha - 1, -localAlpha, 1, true);
           if (!ss.timedOut && score > localAlpha && score < beta) {
             score = -negamax(ss, depth - 1, -beta, -localAlpha, 1, true);
+          } else {
+            isExact = false;
           }
         }
 
@@ -642,12 +647,15 @@ export function searchBestMove<
           break;
         }
 
-        scoresList.push({ move: moveObj, uci, scoreCp: score });
-        if (score > localBestScore) {
+        scoresList.push({ move: moveObj, uci, scoreCp: score, exact: isExact });
+        if (isExact && score > localBestScore) {
+          localBestScore = score;
+          localBestPacked = m;
+        } else if (legalIdx === 1 && score > localBestScore) {
           localBestScore = score;
           localBestPacked = m;
         }
-        if (score > localAlpha) {
+        if (isExact && score > localAlpha) {
           localAlpha = score;
         }
       }
@@ -657,7 +665,12 @@ export function searchBestMove<
           bestPacked = localBestPacked;
           bestScore = localBestScore;
           bestMoveObj = legalByUci.get(packedToUci(localBestPacked)) ?? bestMoveObj;
-          rootScores = scoresList.sort((a, b) => b.scoreCp - a.scoreCp);
+          rootScores = scoresList.sort((a, b) => {
+            if ((a.exact ?? true) !== (b.exact ?? true)) {
+              return (a.exact ?? true) ? -1 : 1;
+            }
+            return b.scoreCp - a.scoreCp;
+          });
         }
         break;
       }
@@ -691,7 +704,12 @@ export function searchBestMove<
     bestScore = iterBestScore;
     bestMoveObj = legalByUci.get(packedToUci(bestPacked)) ?? bestMoveObj;
     completedDepth = depth;
-    rootScores = iterScored.sort((a, b) => b.scoreCp - a.scoreCp);
+    rootScores = iterScored.sort((a, b) => {
+      if ((a.exact ?? true) !== (b.exact ?? true)) {
+        return (a.exact ?? true) ? -1 : 1;
+      }
+      return b.scoreCp - a.scoreCp;
+    });
 
     // Stop early on forced mate found.
     if (Math.abs(bestScore) >= MATE_BOUND) {
@@ -715,4 +733,85 @@ export function searchBestMove<
     timedOut: ss.timedOut,
     rootScores,
   };
+}
+
+/**
+ * Evaluates a specific subset of root moves with full (-INF, +INF) windows
+ * so every candidate receives an exact centipawn score (never a PVS fail-low
+ * bound). Used by Hidden Queen determinization to compare candidate moves
+ * accurately across sampled worlds.
+ */
+export function evaluateRootMoves<
+  TVariantState,
+  TPublicVariant,
+  TViewerSecret,
+  TSetupConfig,
+>(
+  state: FullState<TVariantState, TPublicVariant>,
+  ruleset: Ruleset<TVariantState, TPublicVariant, TViewerSecret, TSetupConfig>,
+  candidateUcis: readonly string[],
+  options: SearchOptions,
+): { readonly scores: readonly ScoredMove[]; readonly nodes: number; readonly depth: number } {
+  const legal = getLegalMoves(state, ruleset);
+  const legalByUci = new Map<string, Move>();
+  for (const m of legal) {
+    legalByUci.set(formatUci(m), m);
+  }
+  const targets = candidateUcis.filter((u) => legalByUci.has(u));
+  if (targets.length === 0 || state.status.status !== 'ongoing') {
+    return { scores: [], nodes: 0, depth: 0 };
+  }
+
+  const timeLimitMs = options.timeLimitMs ?? 300;
+  const maxDepth = Math.min(MAX_PLY - 4, Math.max(1, options.maxDepth));
+  const ss = createSearchState(options.shouldCancel, timeLimitMs);
+  ss.pos.loadFromFullState(state, ruleset.id === 'hidden-queen');
+
+  const rootBuf = ss.moveBufs[0] ?? new Int32Array(256);
+  const rootCount = ss.pos.generatePseudoMoves(rootBuf, false);
+  const packedTargets: { uci: string; moveObj: Move; packed: number }[] = [];
+  const targetSet = new Set(targets);
+  for (let i = 0; i < rootCount; i++) {
+    const packed = rootBuf[i] ?? 0;
+    const uci = packedToUci(packed);
+    if (!targetSet.has(uci)) continue;
+    const moveObj = legalByUci.get(uci);
+    if (moveObj !== undefined) {
+      packedTargets.push({ uci, moveObj, packed });
+    }
+  }
+
+  let completedScores: ScoredMove[] = [];
+  let completedDepth = 0;
+
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    const iterScores: ScoredMove[] = [];
+    let aborted = false;
+
+    for (const entry of packedTargets) {
+      if (!ss.pos.makeMove(entry.packed)) {
+        continue;
+      }
+      const score = -negamax(ss, depth - 1, -INF, INF, 1, true);
+      ss.pos.unmakeMove(entry.packed);
+      if (ss.timedOut) {
+        aborted = true;
+        break;
+      }
+      iterScores.push({
+        move: entry.moveObj,
+        uci: entry.uci,
+        scoreCp: score,
+        exact: true,
+      });
+    }
+
+    if (aborted || iterScores.length === 0) {
+      break;
+    }
+    completedScores = iterScores.sort((a, b) => b.scoreCp - a.scoreCp);
+    completedDepth = depth;
+  }
+
+  return { scores: completedScores, nodes: ss.nodes, depth: completedDepth };
 }
