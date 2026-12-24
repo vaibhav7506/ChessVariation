@@ -11,6 +11,8 @@ import {
   estimateSingleGameElo,
   getCandidateEnemyPawns,
   hiddenQueenRuleset,
+  lookupMagnusBookMove,
+  MAGNUS_BOOK_META,
   pickBotSecretPawn,
   project,
   reviewHiddenQueenGame,
@@ -52,6 +54,7 @@ describe('search engine & evaluation', () => {
     const res = searchBestMove(s, standardRuleset, {
       maxDepth: 5,
       timeLimitMs: 5000,
+      useBook: false,
       shouldCancel: () => {
         calls++;
         return calls >= 2;
@@ -196,5 +199,45 @@ describe('win-probability, accuracy, and game review', () => {
     expect(report.moves[0]?.beliefEvalAfterWhiteCp).toBeDefined();
     expect(report.secretNotes).toHaveLength(2);
     expect(report.revealTimingNotes).toHaveLength(2);
+  });
+});
+
+describe('Magnus Carlsen opening book', () => {
+  it('hits the starting position deterministically and respects useBook: false', () => {
+    expect(MAGNUS_BOOK_META.gamesAnalyzed).toBeGreaterThanOrEqual(1000);
+    expect(MAGNUS_BOOK_META.positions).toBeGreaterThan(500);
+
+    const s = createGame(standardRuleset);
+    const hit = lookupMagnusBookMove(s, () => 0);
+    expect(hit).not.toBeNull();
+    expect(hit?.games).toBeGreaterThan(0);
+
+    const withBook = searchBestMove(s, standardRuleset, {
+      maxDepth: 4,
+      timeLimitMs: 500,
+    });
+    expect(withBook.depth).toBe(0);
+    expect(withBook.bestMoveUci).not.toBeNull();
+
+    const withoutBook = searchBestMove(s, standardRuleset, {
+      maxDepth: 2,
+      timeLimitMs: 500,
+      useBook: false,
+    });
+    expect(withoutBook.depth).toBe(2);
+  });
+
+  it('never triggers opening book in Hidden Queen mode', () => {
+    const s = createGame(hiddenQueenRuleset, {
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-d7'),
+      },
+    });
+    const res = searchBestMove(s, hiddenQueenRuleset, {
+      maxDepth: 2,
+      timeLimitMs: 500,
+    });
+    expect(res.depth).toBe(2);
   });
 });

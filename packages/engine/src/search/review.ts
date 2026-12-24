@@ -214,6 +214,7 @@ function reviewGeneric<
     const preSearch = searchBestMove(state, ruleset, {
       maxDepth: depth,
       timeLimitMs: timePerPlyMs,
+      useBook: false,
       ...(options.shouldCancel !== undefined
         ? { shouldCancel: options.shouldCancel }
         : {}),
@@ -235,6 +236,7 @@ function reviewGeneric<
     const postSearch = searchBestMove(nextState, ruleset, {
       maxDepth: Math.max(1, depth - 1),
       timeLimitMs: Math.max(150, Math.floor(timePerPlyMs * 0.6)),
+      useBook: false,
       ...(options.shouldCancel !== undefined
         ? { shouldCancel: options.shouldCancel }
         : {}),

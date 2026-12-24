@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App.js';
@@ -138,5 +138,34 @@ describe('Standard chess UI & pass-and-play', () => {
 
     await user.selectOptions(select, 'obsidian-slate');
     expect(document.documentElement).toHaveAttribute('data-theme', 'obsidian-slate');
+  });
+
+  it('animates click-to-move slides but places drag-and-drop moves directly without sliding', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Start Standard Game' }));
+
+    // Click-to-move: e2 -> e4 should trigger .piece-slot--slide on e4.
+    await user.click(getSquare('e2'));
+    await user.click(getSquare('e4'));
+    expect(getSquare('e4').querySelector('.piece-slot--slide')).not.toBeNull();
+
+    // Drag-and-drop: e7 -> e5 should land directly WITHOUT .piece-slot--slide on e5.
+    const grid = screen.getByRole('grid', { name: /Chess board/i });
+    Object.defineProperty(grid, 'getBoundingClientRect', {
+      value: () => ({ left: 0, top: 0, width: 800, height: 800, right: 800, bottom: 800 }),
+    });
+    const e7 = getSquare('e7');
+    fireEvent.pointerDown(e7, { button: 0, pointerId: 1, clientX: 450, clientY: 150 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 450, clientY: 350 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 450, clientY: 350 });
+
+    expect(getSquare('e5')).toHaveAttribute('aria-label', expect.stringContaining('Black Pawn'));
+    expect(getSquare('e5').querySelector('.piece-slot--slide')).toBeNull();
+
+    // Next click-to-move: g1 -> f3 still animates smoothly!
+    await user.click(getSquare('g1'));
+    await user.click(getSquare('f3'));
+    expect(getSquare('f3').querySelector('.piece-slot--slide')).not.toBeNull();
   });
 });

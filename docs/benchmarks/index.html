@@ -174,11 +174,62 @@
 <body>
   <header>
     <h1>Hidden Queen — Bot Benchmark Archive</h1>
-    <p>Local-only replay archive for <strong>426 benchmark games</strong> against external Stockfish 19 (never deployed, zero GPLv3 in the app).</p>
+    <p>Local-only replay archive for <strong>646 benchmark games</strong> against external Stockfish 19 (never deployed, zero GPLv3 in the app).</p>
   </header>
   <main>
     <h2>Upgraded Engine (v2 — FastPosition + PVS/NMP/LMR + Tapered MG/EG Eval)</h2>
     <div class="grid">
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">Magnus Book vs SF 19 Max</h3>
+          <span class="badge badge--accent">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">0/3/97</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">1.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">8.23</span></div>
+        </div>
+        <p class="meta">1.5s budget + Magnus book (avg 5.1 book moves) vs unhandicapped Stockfish 19 (<span class="mono">Skill 20</span>, 250 ms/move).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="magnus-vs-sf-max-100-viewer.html">Watch games</a>
+          <a class="btn" href="magnus-vs-sf-max-100.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">No-Book vs SF 19 Max</h3>
+          <span class="badge">100 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">0/7/93</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">3.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">8.17</span></div>
+        </div>
+        <p class="meta">Identical v2 engine with <span class="mono">useBook: false</span> vs unhandicapped Stockfish 19 (<span class="mono">Skill 20</span>, 250 ms/move).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="nobook-vs-sf-max-100-viewer.html">Watch games</a>
+          <a class="btn" href="nobook-vs-sf-max-100.pgn">PGN</a>
+        </div>
+      </article>
+
+      <article class="card card--v2">
+        <div class="card-head">
+          <h3 class="card-title">v2 + Magnus Book (2150)</h3>
+          <span class="badge badge--accent">20 games</span>
+        </div>
+        <div class="stats mono">
+          <div><span class="stat-label">W / D / L</span><span class="stat-val">11/5/4</span></div>
+          <div><span class="stat-label">Score</span><span class="stat-val">67.5%</span></div>
+          <div><span class="stat-label">Avg Depth</span><span class="stat-val">8.45</span></div>
+        </div>
+        <p class="meta">1.5s budget + Magnus book (1,644 positions) vs <span class="mono">UCI_Elo 2150</span> (250 ms/move). Estimate: <strong class="mono">~2277 Elo</strong> (2129–2497 CI).</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="v2-magnus-vs-sf2150-viewer.html">Watch games</a>
+          <a class="btn" href="v2-magnus-vs-sf2150.pgn">PGN</a>
+        </div>
+      </article>
+
       <article class="card card--v2">
         <div class="card-head">
           <h3 class="card-title">v2 Hard vs SF 19 (2150)</h3>

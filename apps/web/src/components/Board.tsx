@@ -59,6 +59,11 @@ export function Board() {
   const gridRef = useRef<HTMLDivElement>(null);
   const squareRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [droppedMove, setDroppedMove] = useState<{
+    readonly from: Square;
+    readonly to: Square;
+    readonly ply: number;
+  } | null>(null);
 
   const reviewMove = useMemo(() => {
     if (!review.open || review.selectedPly === null || review.report === null) {
@@ -105,11 +110,20 @@ export function Board() {
         : flipped;
 
   // Compute slide vector for the most recently moved piece (when not stepping in review).
+  // Skip the slide animation when the user dragged and dropped the piece directly onto the square.
   const lastSlide = useMemo(() => {
     if (reviewMove !== null || isPicking || view.lastMove === null) {
       return null;
     }
     const { from, to } = view.lastMove.move;
+    if (
+      droppedMove !== null &&
+      droppedMove.ply === view.moveCount &&
+      droppedMove.from === from &&
+      droppedMove.to === to
+    ) {
+      return null;
+    }
     const fromPos = {
       col: effectiveFlipped ? 7 - fileOf(from) : fileOf(from),
       row: effectiveFlipped ? rankOf(from) : 7 - rankOf(from),
@@ -124,7 +138,7 @@ export function Board() {
       dx: (fromPos.col - toPos.col) * 100,
       dy: (fromPos.row - toPos.row) * 100,
     };
-  }, [effectiveFlipped, isPicking, reviewMove, view.lastMove, view.moveCount]);
+  }, [droppedMove, effectiveFlipped, isPicking, reviewMove, view.lastMove, view.moveCount]);
 
   // Parse best-move arrow coordinates during review.
   const bestMoveArrow = useMemo(() => {
@@ -236,6 +250,7 @@ export function Board() {
           const rank = effectiveFlipped ? row : 7 - row;
           const to = makeSquare(file, rank);
           if (to !== drag.from) {
+            setDroppedMove({ from: drag.from, to, ply: view.moveCount + 1 });
             dispatch({ type: 'attempt-move', from: drag.from, to, now: Date.now() });
           }
         }
@@ -251,7 +266,7 @@ export function Board() {
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
     };
-  }, [dispatch, drag, effectiveFlipped]);
+  }, [dispatch, drag, effectiveFlipped, view.moveCount]);
 
   const handlePointerDown = (
     event: PointerEvent<HTMLButtonElement>,

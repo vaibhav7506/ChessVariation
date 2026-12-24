@@ -94,7 +94,8 @@ Verified in `packages/engine/tests/perft.test.ts` (plus a regression test in `hi
 Both run off the main thread in `apps/web/src/workers/engineWorker.ts` (`~29 kB` compiled worker bundle) with hard-terminate cancellation:
 
 - **Search**: zero-allocation make/unmake internal board (`FastPosition`, `Int8Array(64)`, packed 32-bit moves, split 32-bit Zobrist hashing, flat typed-array transposition table), iterative deepening with **aspiration windows**, **PVS**, **null-move pruning**, **reverse futility pruning**, **late move reductions (LMR)**, **check extensions**, **MVV-LVA + killer + history** move ordering, and **6-ply quiescence** with delta pruning. Hits **~255k–373k nodes/sec** and **depth 8–10** in 1.5s in pure TypeScript with native **Hidden Queen** check/reveal tracking.
-- **Evaluation**: PeSTO-inspired **tapered middlegame/endgame** piece values and piece-square tables, bishop pair, passed/isolated/doubled pawns, rook open/semi-open files, piece mobility, castled king pawn shield, and tempo (hidden secret pawns score `1` until revealed as `9`).
+- **Magnus Carlsen Opening Book (Standard mode only)**: compact Zobrist-keyed opening book (`packages/engine/src/search/magnusBookData.ts`, **70.4 KB** raw, **1,644 positions / 2,011 candidate moves**, plies 1–24) distilled from **1,196** recent public Magnus Carlsen standard chess games fetched via the **Chess.com public API** (Feb–Dec 2026: `877W / 118D / 201L`, `78.3%` overall; unannotated move records only). Filters poor-scoring outliers, weights candidates by `count · (score + 0.1)^2`, skips Hidden Queen, and is disabled (`useBook: false`) during post-game review & **Know your Elo**.
+- **Evaluation**: PeSTO-inspired **tapered middlegame/endgame** piece values and piece-square tables, bishop pair, passed/isolated/doubled pawns, rook open/semi-open files, piece mobility, castled king pawn shield, and tempo (hidden secret pawns score `1` until revealed as `9`). Checked against **11,183 quiet middlegame/endgame positions** from the Magnus corpus (`77.7%` decisive sign agreement, baseline MSE `0.19987` vs optimal `K=0.75` MSE `0.19884` — weights kept un-skewed to avoid overfitting).
 - **Hidden Queen Bot (Determinization)**: `searchHiddenQueenFromView(view, options)` accepts **only `PlayerView`**. When the enemy secret is unrevealed, it samples candidate living enemy pawns consistent with public history, searches each determinized world within budget, and picks the move with the highest average score.
 - **Game Review**: Lichess-style logistic win-probability curve, per-move classification (`best`, `good`, `inaccuracy`, `mistake`, `blunder`), accuracy % per player, SVG evaluation graph, clickable ply inspection, and **best-move arrows drawn directly on the board**. For **Hidden Queen**, review renders **two curves** (**Truth** vs **Player belief**) plus **Secret Pawn Choice** and **Reveal Timing** notes.
 - **UX Polish**: smooth piece sliding animations (`prefers-reduced-motion` safe) and 4 synthesized Web Audio cues (`move`, `capture`, `check`, `reveal`) with a persistent mute toggle — zero external audio files.
@@ -111,6 +112,8 @@ Measured locally against **Stockfish 19** (109 MiB NNUE, 1 thread, 32 MB hash) s
 | **Hard (100 games)** | `1.5s` budget (`maxDepth 12`) | `8.11` | `1340 ms` | `UCI_Elo 2150` (`250 ms/move`) | **69 / 18 / 13** | `78.0%` | `~2370` vs SF `2150` (`2296–2467` CI) · [PGN](docs/benchmarks/v2-hard-vs-sf2150.pgn) · [Viewer](docs/benchmarks/v2-hard-vs-sf2150-viewer.html) |
 | **Hard check (20 games)** | `1.5s` budget (`maxDepth 12`) | `8.46` | `1713 ms` | `UCI_Elo 2400` (`500 ms/move`) | **10 / 9 / 1** | `72.5%` | [PGN](docs/benchmarks/v2-check-sf2400.pgn) · [Viewer](docs/benchmarks/v2-check-sf2400-viewer.html) |
 | **Hard vs full NNUE (6 games)** | `1.5s` budget (`maxDepth 12`) | `9.65` | `1231 ms` | `Skill 20` (no limit), `depth 6` | **0 / 5 / 1** | `41.7%` | [PGN](docs/benchmarks/v2-vs-sf-full-d6.pgn) · [Viewer](docs/benchmarks/v2-vs-sf-full-d6-viewer.html) |
+| **A/B: Magnus Book (100 games)** | `1.5s`, `useBook: true` (avg `5.1` book moves) | `8.23` | `~1329 ms` | `Skill 20` (no limit), `250 ms/move` | **0 / 3 / 97** | `1.5%` | `22` unique 4-ply openings · [PGN](docs/benchmarks/magnus-vs-sf-max-100.pgn) · [Viewer](docs/benchmarks/magnus-vs-sf-max-100-viewer.html) |
+| **A/B: No-Book (100 games)** | `1.5s`, `useBook: false` | `8.17` | `~1320 ms` | `Skill 20` (no limit), `250 ms/move` | **0 / 7 / 93** | `3.5%` | `9` unique 4-ply openings (repeated lines) · [PGN](docs/benchmarks/nobook-vs-sf-max-100.pgn) · [Viewer](docs/benchmarks/nobook-vs-sf-max-100-viewer.html) |
 
 #### Baseline Engine (v1 — Cloning Search + Material/PST, 300 Games)
 
@@ -122,7 +125,7 @@ Measured locally against **Stockfish 19** (109 MiB NNUE, 1 thread, 32 MB hash) s
 
 - Elo offset formula: `−400 · log10(1 / p − 1)` where `p = (W + 0.5·D) / N`, with 95% normal-approximation confidence bounds.
 - **Honest calibration caveats**: Stockfish's `UCI_Elo` scale is calibrated around longer blitz game clocks (~120s+1s) rather than fixed `250–500 ms` `movetime` calls, so `UCI_Elo 2150`/`2400` numbers should be read alongside the **full-strength `Skill 20, depth 6`** check (`0W / 5D / 1L`). In **Hidden Queen** mode, `timeLimitMs` is split across `3 / 4 / 5` determinized samples, so effective strength is lower and noisier than Standard.
-- **Local replay archive (not deployed)**: run `npm run benchmarks` and open `http://localhost:3000` (`docs/benchmarks/index.html`) to browse and replay all **426** benchmark games (`v1` and `v2`, including the 20-game and 6-game checks). `vercel.json` deploys only `apps/web/dist`.
+- **Local replay archive (not deployed)**: run `npm run benchmarks` and open `http://localhost:3000` (`docs/benchmarks/index.html`) to browse and replay all **646** benchmark games (`v1`, `v2`, `v2 + Magnus Book`, and the 200-game A/B ceiling test vs Stockfish 19 Max). `vercel.json` deploys only `apps/web/dist`.
 
 ## Authoritative Online Rooms & Hardening
 
@@ -159,6 +162,7 @@ Because **`VITE_SERVER_URL` is a build-time Vite variable**, after deploying the
 | Custom search engine | Original (repo license) | `packages/engine` | Stockfish WASM (`stockfish@19.0.2`, **`GPL-3.0`**) was evaluated and **not** adopted to avoid GPL-3.0 copyleft obligations and multi-MB WASM bundles. |
 | `react`, `react-dom`, `vite`, `vitest`, `eslint`, `ws` | MIT | Runtime / Dev | Standard permissive licenses. |
 | `chess.js` (`1.4.0`) | BSD-2-Clause | Tests only | Used strictly for differential cross-checking in `packages/engine/tests`. |
+| Opening book (`magnusBookData.ts`) | Public factual game records | `packages/engine` | Distilled from 1,196 public unannotated games of `magnuscarlsen` via the Chess.com public API (Feb–Dec 2026); no commentary/annotations included. |
 | `typescript` (`6.0.3`) | Apache-2.0 | Dev | Pinned to `<6.1.0` for `typescript-eslint@8.77.0` peer compatibility. |
 
 ## Running Locally

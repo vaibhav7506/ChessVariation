@@ -2,6 +2,7 @@ import { getLegalMoves } from '../engine.js';
 import { formatUci } from '../san.js';
 import type { FullState, Move, Ruleset } from '../types.js';
 import { evaluateFast } from './eval.js';
+import { lookupMagnusBookMove } from './openingBook.js';
 import {
   CODE_TO_PROMO,
   FastPosition,
@@ -25,6 +26,8 @@ export interface SearchOptions {
   readonly maxDepth: number;
   readonly timeLimitMs?: number;
   readonly shouldCancel?: () => boolean;
+  /** Use the Magnus Carlsen opening book in Standard mode (default: true). */
+  readonly useBook?: boolean;
 }
 
 export interface ScoredMove {
@@ -544,6 +547,26 @@ export function searchBestMove<
   const legalByUci = new Map<string, Move>();
   for (const m of legal) {
     legalByUci.set(formatUci(m), m);
+  }
+
+  // Consult the compact Magnus Carlsen opening book in Standard mode (instant ~0 ms).
+  if (ruleset.id === 'standard' && options.useBook !== false) {
+    const bookHit = lookupMagnusBookMove(state);
+    if (bookHit !== null) {
+      const bookMove = legalByUci.get(bookHit.uci);
+      if (bookMove !== undefined) {
+        return {
+          bestMove: bookMove,
+          bestMoveUci: bookHit.uci,
+          scoreCp: 0,
+          depth: 0,
+          nodes: 1,
+          pv: [bookHit.uci],
+          timedOut: false,
+          rootScores: [{ move: bookMove, uci: bookHit.uci, scoreCp: 0 }],
+        };
+      }
+    }
   }
 
   const timeLimitMs = options.timeLimitMs ?? 1500;

@@ -69,6 +69,10 @@ export type {
 } from './search/review.js';
 export { MATE_SCORE, searchBestMove } from './search/search.js';
 export type { ScoredMove, SearchOptions, SearchResult } from './search/search.js';
+export { MAGNUS_BOOK_META } from './search/magnusBookData.js';
+export type { BookMoveTuple } from './search/magnusBookData.js';
+export { lookupMagnusBookMove } from './search/openingBook.js';
+export type { BookLookupResult } from './search/openingBook.js';
 export {
   averageAccuracy,
   classifyMoveByWinProbLoss,
