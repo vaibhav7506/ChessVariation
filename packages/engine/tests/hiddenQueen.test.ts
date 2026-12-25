@@ -8,8 +8,10 @@ import {
   DEFAULT_SECRECY_BONUS_CP,
   ENGINE_VERSION,
   evaluateBoardWhite,
+  formatTerminalSecretGuard,
   formatUci,
   getLegalMoves,
+  hasAnyTrueLegalMoveHQ,
   hiddenQueenRuleset,
   isInCheck,
   perft,
@@ -460,7 +462,7 @@ describe('Hidden Queen ruleset', () => {
   });
 
   it('known game review no longer recommends a ply-1 reveal and bumps ENGINE_VERSION', () => {
-    expect(ENGINE_VERSION).toBe('2.1.0');
+    expect(ENGINE_VERSION).toBe('2.2.0');
     const setupConfig = {
       whiteSecretPieceId: asPieceId('w-p-e2'),
       blackSecretPieceId: asPieceId('b-p-d7'),
@@ -544,5 +546,165 @@ describe('Hidden Queen ruleset', () => {
     expect(earlyNonTactical).toBe(0);
     expect(earlyReveals).toBeLessThan(20);
     expect(tacticalReveals).toBeGreaterThan(totalReveals * 0.5);
+  }, 30_000);
+
+  it('detects immediate checkmate when unrevealed secret queen guards the only escape (no soft-lock)', () => {
+    // Exact reconstructed position from bug report screenshot:
+    // White's hidden secret queen on b2 guards g7 along the b2-g7 diagonal.
+    const mateFen = '5rk1/5pQ1/p7/1pp3B1/4P3/8/PP6/2KR4 b - - 0 27';
+    const mateState = createGame(hiddenQueenRuleset, {
+      fen: mateFen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      },
+    });
+    expect(mateState.status).toEqual({ status: 'checkmate', winner: 'w' });
+    expect(getLegalMoves(mateState, hiddenQueenRuleset)).toHaveLength(0);
+
+    // Game-over PlayerView reveals both secrets and reports the guarding secret queen.
+    const blackView = project(mateState, 'b', hiddenQueenRuleset);
+    expect(blackView.publicVariantState.revealed).toEqual({ w: true, b: true });
+    expect(blackView.board[algebraicToSquare('b2')]?.role).toBe('q');
+    expect(blackView.publicVariantState.gameOverSecrets?.w.pieceId).toBe('w-p-b2');
+    expect(blackView.publicVariantState.gameOverSecrets?.b.pieceId).toBe('b-p-a6');
+    const guard = blackView.publicVariantState.terminalSecretGuard;
+    expect(guard).toBeDefined();
+    if (guard !== undefined) {
+      expect(formatTerminalSecretGuard(guard)).toBe(
+        "White's Secret Queen on b2 guarded g7.",
+      );
+    }
+
+    // Playing Qh6->g7 from the move before ends in checkmate immediately with SAN "#",
+    // and review records checkmate cleanly.
+    const preMateFen = '5rk1/5p2/p6Q/1pp3B1/4P3/8/PP6/2KR4 w - - 0 27';
+    const preMate = createGame(hiddenQueenRuleset, {
+      fen: preMateFen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      },
+    });
+    expect(preMate.status).toEqual({ status: 'ongoing' });
+    const afterQg7 = applyMove(
+      preMate,
+      { from: algebraicToSquare('h6'), to: algebraicToSquare('g7') },
+      hiddenQueenRuleset,
+    );
+    expect(afterQg7.status).toEqual({ status: 'checkmate', winner: 'w' });
+    expect(afterQg7.history[0]?.san).toMatch(/g7#$/);
+
+    const review = reviewHiddenQueenGame(
+      afterQg7.history,
+      {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      },
+      preMateFen,
+      { depth: 1, timePerPlyMs: 150, sampleCount: 1 },
+    );
+    expect(review.moves[0]?.san).toMatch(/g7#$/);
+    expect(review.moves[0]?.evalAfterWhiteCp).toBeGreaterThan(20_000);
+
+    // Safety net: even if a synthetic ongoing state reaches validateMove directly,
+    // reject+reveal re-runs terminal detection and ends the game in checkmate.
+    const syntheticOngoing = {
+      ...mateState,
+      status: { status: 'ongoing' as const },
+    };
+    const kxg7 = getLegalMoves(syntheticOngoing, hiddenQueenRuleset).find(
+      (m) => formatUci(m) === 'g8g7',
+    );
+    expect(kxg7).toBeDefined();
+    if (kxg7 === undefined || hiddenQueenRuleset.validateMove === undefined) return;
+    const rej = hiddenQueenRuleset.validateMove(syntheticOngoing, kxg7);
+    expect(rej.allowed).toBe(false);
+    expect(rej.state?.status).toEqual({ status: 'checkmate', winner: 'w' });
+    expect(rej.state?.board[algebraicToSquare('b2')]?.role).toBe('q');
+    expect(rej.message).toContain("White's Secret Queen on b2 guarded g7.");
+  });
+
+  it('detects immediate stalemate twin when unrevealed secret queen blocks the only non-check move', () => {
+    // 1. Rxh7 captures Black's hidden secret pawn on h7. Afterwards Black's king
+    // on a8 is NOT in check, a7/b7 are attacked by Ka6/Rh7, and b8 is guarded
+    // ONLY by White's unrevealed secret queen on b2 along the open b-file -> stalemate!
+    const preStaleFen = 'k7/7p/K7/8/8/8/1P5R/8 w - - 0 1';
+    const s0 = createGame(hiddenQueenRuleset, {
+      fen: preStaleFen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-h7'),
+      },
+    });
+    expect(s0.status).toEqual({ status: 'ongoing' });
+
+    const s1 = applySanMove(s0, 'Rxh7', hiddenQueenRuleset);
+    expect(s1.status).toEqual({ status: 'draw', reason: 'stalemate' });
+    expect(isInCheck(s1.board, 'b')).toBe(false);
+    expect(getLegalMoves(s1, hiddenQueenRuleset)).toHaveLength(0);
+
+    const view = project(s1, 'b', hiddenQueenRuleset);
+    expect(view.publicVariantState.revealed).toEqual({ w: true, b: true });
+    expect(view.board[algebraicToSquare('b2')]?.role).toBe('q');
+    expect(view.publicVariantState.terminalSecretGuard).toBeDefined();
+    if (view.publicVariantState.terminalSecretGuard !== undefined) {
+      expect(formatTerminalSecretGuard(view.publicVariantState.terminalSecretGuard)).toBe(
+        "White's Secret Queen on b2 guarded b8.",
+      );
+    }
+  });
+
+  it('maintains the no-soft-lock invariant across random games and probing every publicly legal move', () => {
+    let seed = 0x51a7c3d1;
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let g = 0; g < 20; g++) {
+      const base = createGame(standardRuleset);
+      const wSec = pickBotSecretPawn(base.board, 'w', g * 101 + 7);
+      const bSec = pickBotSecretPawn(base.board, 'b', g * 199 + 13);
+      let s = createGame(hiddenQueenRuleset, {
+        setupConfig: { whiteSecretPieceId: wSec, blackSecretPieceId: bSec },
+      });
+
+      for (let ply = 0; ply < 30 && s.status.status === 'ongoing'; ply++) {
+        // Invariant: while ongoing, at least one TRUE legal move must exist.
+        expect(hasAnyTrueLegalMoveHQ(s)).toBe(true);
+
+        const candidates = getLegalMoves(s, hiddenQueenRuleset);
+        expect(candidates.length).toBeGreaterThan(0);
+
+        // Targeted probe: test EVERY publicly legal move's reject+reveal result.
+        for (const cand of candidates) {
+          const probe = tryApplyMove(s, cand, hiddenQueenRuleset);
+          if (probe.ok) {
+            if (probe.state.status.status === 'ongoing') {
+              expect(hasAnyTrueLegalMoveHQ(probe.state)).toBe(true);
+            }
+          } else {
+            expect(probe.reason).toBe('hidden-queen-check');
+            // Safety-net invariant after reject+reveal:
+            if (probe.state.status.status === 'ongoing') {
+              expect(hasAnyTrueLegalMoveHQ(probe.state)).toBe(true);
+            } else {
+              expect(
+                probe.state.status.status === 'checkmate' ||
+                  (probe.state.status.status === 'draw' &&
+                    probe.state.status.reason === 'stalemate'),
+              ).toBe(true);
+            }
+          }
+        }
+
+        // Advance using a random candidate (keeping turn on reject+reveal).
+        const pick = candidates[Math.floor(nextRand() * candidates.length)];
+        if (pick === undefined) break;
+        const step = tryApplyMove(s, pick, hiddenQueenRuleset);
+        s = step.state;
+      }
+    }
   }, 30_000);
 });

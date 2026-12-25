@@ -6,7 +6,12 @@ import {
   rankOf,
   SQUARE_COUNT,
 } from '../coords.js';
-import { applyMoveToBoard, isLegalMoveOnBoard } from '../position.js';
+import {
+  applyMoveToBoard,
+  generateStandardLegalMoves,
+  isInCheck,
+  isLegalMoveOnBoard,
+} from '../position.js';
 import { squareToAlgebraic } from '../coords.js';
 import type {
   Color,
@@ -39,15 +44,32 @@ export interface HiddenQueenSetupConfig {
   readonly blackSecretPieceId: PieceId;
 }
 
+export interface GameOverSecretInfo {
+  readonly color: Color;
+  readonly pieceId: PieceId;
+  readonly square: Square | null;
+  readonly revealedDuringGame: boolean;
+}
+
+export interface TerminalSecretGuardInfo {
+  readonly color: Color;
+  readonly pieceId: PieceId;
+  readonly square: Square;
+  readonly guardedSquares: readonly Square[];
+}
+
 export interface HiddenQueenVariantState {
   readonly secrets: Readonly<Record<Color, PieceId>>;
   readonly revealed: Readonly<Record<Color, boolean>>;
   readonly revealEvents: readonly RevealEvent[];
+  readonly terminalSecretGuard?: TerminalSecretGuardInfo;
 }
 
 export interface HiddenQueenPublicVariantState {
   readonly revealed: Readonly<Record<Color, boolean>>;
   readonly revealEvents: readonly RevealEvent[];
+  readonly gameOverSecrets?: Readonly<Record<Color, GameOverSecretInfo>>;
+  readonly terminalSecretGuard?: TerminalSecretGuardInfo;
 }
 
 export interface HiddenQueenViewerSecret {
@@ -234,6 +256,166 @@ function isRevealMove(move: Move): boolean {
   return move.variantMeta?.['hiddenQueenRevealMove'] === true;
 }
 
+function getPublicLegalMovesForHQ(
+  state: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>,
+): readonly Move[] {
+  const baseMoves = generateStandardLegalMoves(
+    state.board,
+    state.turn,
+    state.castling,
+    state.enPassantSquare,
+  );
+  const mover = state.turn;
+  if (state.variantState.revealed[mover]) {
+    return baseMoves.filter((m) => m.capturedRole !== 'k');
+  }
+  const secretId = state.variantState.secrets[mover];
+  const filteredBase = baseMoves.filter(
+    (move) =>
+      !(
+        move.pieceId === secretId &&
+        move.kind === 'promotion' &&
+        move.promotion !== 'q'
+      ),
+  );
+  const extraMoves = generateSecretQueenRevealMoves(state, secretId, filteredBase);
+  const combined =
+    extraMoves.length === 0 ? filteredBase : [...filteredBase, ...extraMoves];
+  return combined.filter((m) => m.capturedRole !== 'k');
+}
+
+/**
+ * Checks whether `move` leaves `state.turn`'s king in check from the opponent's
+ * unrevealed hidden secret queen (including castling start/transit/landing).
+ * Capturing the hidden secret pawn itself is legal.
+ */
+function isMoveIllegalByEnemyHiddenQueen(
+  state: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>,
+  move: Move,
+): boolean {
+  const mover = state.turn;
+  const enemy = oppositeColor(mover);
+  if (state.variantState.revealed[enemy]) {
+    return false;
+  }
+
+  const enemySecretId = state.variantState.secrets[enemy];
+  const testBoard = applyMoveToBoard(state.board, move);
+  const enemySecretSqOnTest = findPieceSquare(testBoard, enemySecretId);
+
+  if (enemySecretSqOnTest === -1) {
+    return false;
+  }
+
+  const moverKingSq = findKingSquareByColor(testBoard, mover);
+  if (
+    moverKingSq !== -1 &&
+    queenAttacksSquare(testBoard, enemySecretSqOnTest, moverKingSq)
+  ) {
+    return true;
+  }
+
+  if (move.kind === 'castle-kingside' || move.kind === 'castle-queenside') {
+    const enemySecretSqPre = findPieceSquare(state.board, enemySecretId);
+    const transitSq = (move.from + move.to) / 2;
+    if (
+      enemySecretSqPre !== -1 &&
+      (queenAttacksSquare(state.board, enemySecretSqPre, move.from) ||
+        queenAttacksSquare(state.board, enemySecretSqPre, transitSq))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isSideInFullCheck(
+  state: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>,
+  color: Color,
+): boolean {
+  if (isInCheck(state.board, color)) {
+    return true;
+  }
+  const enemy = oppositeColor(color);
+  if (state.variantState.revealed[enemy]) {
+    return false;
+  }
+  const enemySecretSq = findPieceSquare(state.board, state.variantState.secrets[enemy]);
+  const kingSq = findKingSquareByColor(state.board, color);
+  return enemySecretSq !== -1 && kingSq !== -1 && queenAttacksSquare(state.board, enemySecretSq, kingSq);
+}
+
+/**
+ * True iff `state.turn` has at least one move that is legal under full
+ * Hidden Queen state (hidden pawns count as queens for king safety).
+ */
+export function hasAnyTrueLegalMoveHQ(
+  state: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>,
+): boolean {
+  const candidates = getPublicLegalMovesForHQ(state);
+  for (const move of candidates) {
+    if (!isMoveIllegalByEnemyHiddenQueen(state, move)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeTerminalSecretGuard(
+  state: FullState<HiddenQueenVariantState, HiddenQueenPublicVariantState>,
+): TerminalSecretGuardInfo | undefined {
+  if (state.variantState.terminalSecretGuard !== undefined) {
+    return state.variantState.terminalSecretGuard;
+  }
+  if (
+    state.status.status !== 'checkmate' &&
+    !(state.status.status === 'draw' && state.status.reason === 'stalemate')
+  ) {
+    return undefined;
+  }
+  const defender = state.turn;
+  const attacker = oppositeColor(defender);
+  if (state.variantState.revealed[attacker]) {
+    return undefined;
+  }
+  const attackerSecretId = state.variantState.secrets[attacker];
+  const attackerSecretSq = findPieceSquare(state.board, attackerSecretId);
+  if (attackerSecretSq === -1) {
+    return undefined;
+  }
+  const guardedSet = new Set<Square>();
+  for (const move of getPublicLegalMovesForHQ(state)) {
+    if (isMoveIllegalByEnemyHiddenQueen(state, move)) {
+      guardedSet.add(move.to);
+    }
+  }
+  if (guardedSet.size === 0) {
+    return undefined;
+  }
+  return {
+    color: attacker,
+    pieceId: attackerSecretId,
+    square: attackerSecretSq,
+    guardedSquares: Array.from(guardedSet),
+  };
+}
+
+export function formatTerminalSecretGuard(guard: TerminalSecretGuardInfo): string {
+  const owner = guard.color === 'w' ? 'White' : 'Black';
+  const fromAlg = squareToAlgebraic(guard.square);
+  if (guard.guardedSquares.length === 1 && guard.guardedSquares[0] !== undefined) {
+    return `${owner}'s Secret Queen on ${fromAlg} guarded ${squareToAlgebraic(guard.guardedSquares[0])}.`;
+  }
+  if (guard.guardedSquares.length === 2) {
+    const [a, b] = guard.guardedSquares;
+    if (a !== undefined && b !== undefined) {
+      return `${owner}'s Secret Queen on ${fromAlg} guarded ${squareToAlgebraic(a)} and ${squareToAlgebraic(b)}.`;
+    }
+  }
+  return `${owner}'s Secret Queen on ${fromAlg} cut off the remaining escape squares.`;
+}
+
 function promotePieceOnBoard(
   board: readonly (Piece | null)[],
   square: Square,
@@ -327,45 +509,13 @@ export const hiddenQueenRuleset: Ruleset<
   },
 
   validateMove(state, move) {
+    if (!isMoveIllegalByEnemyHiddenQueen(state, move)) {
+      return { allowed: true };
+    }
+
     const mover = state.turn;
     const enemy = oppositeColor(mover);
-    if (state.variantState.revealed[enemy]) {
-      return { allowed: true };
-    }
-
     const enemySecretId = state.variantState.secrets[enemy];
-    const testBoard = applyMoveToBoard(state.board, move);
-    const enemySecretSqOnTest = findPieceSquare(testBoard, enemySecretId);
-
-    // If the move captures the hidden secret pawn, it is legal (and reveals in onMoveApplied).
-    if (enemySecretSqOnTest === -1) {
-      return { allowed: true };
-    }
-
-    const moverKingSq = findKingSquareByColor(testBoard, mover);
-    let illegalByHiddenQueen =
-      moverKingSq !== -1 &&
-      queenAttacksSquare(testBoard, enemySecretSqOnTest, moverKingSq);
-
-    // Castling also cannot start in, cross, or land on a square attacked by the hidden queen.
-    if (
-      !illegalByHiddenQueen &&
-      (move.kind === 'castle-kingside' || move.kind === 'castle-queenside')
-    ) {
-      const enemySecretSqPre = findPieceSquare(state.board, enemySecretId);
-      const transitSq = (move.from + move.to) / 2;
-      if (
-        enemySecretSqPre !== -1 &&
-        (queenAttacksSquare(state.board, enemySecretSqPre, move.from) ||
-          queenAttacksSquare(state.board, enemySecretSqPre, transitSq))
-      ) {
-        illegalByHiddenQueen = true;
-      }
-    }
-
-    if (!illegalByHiddenQueen) {
-      return { allowed: true };
-    }
 
     // Reject the move and publicly reveal the enemy's secret pawn on the current board.
     const enemySecretSq = findPieceSquare(state.board, enemySecretId);
@@ -385,7 +535,7 @@ export const hiddenQueenRuleset: Ruleset<
         reason: 'king-safety' as const,
       },
     ];
-    const revealedState: FullState<
+    let revealedState: FullState<
       HiddenQueenVariantState,
       HiddenQueenPublicVariantState
     > = {
@@ -398,6 +548,41 @@ export const hiddenQueenRuleset: Ruleset<
       },
       publicVariantState: { revealed, revealEvents },
     };
+
+    // Safety net: re-run terminal detection on the now-public state so a
+    // reject+reveal can never leave a zero-legal-move position ongoing.
+    if (!hasAnyTrueLegalMoveHQ(revealedState)) {
+      const terminalStatus = isSideInFullCheck(revealedState, mover)
+        ? ({ status: 'checkmate', winner: enemy } as const)
+        : ({ status: 'draw', reason: 'stalemate' } as const);
+      const guard: TerminalSecretGuardInfo = {
+        color: enemy,
+        pieceId: enemySecretId,
+        square: enemySecretSq,
+        guardedSquares: [move.to],
+      };
+      revealedState = {
+        ...revealedState,
+        status: terminalStatus,
+        variantState: {
+          ...revealedState.variantState,
+          terminalSecretGuard: guard,
+        },
+        publicVariantState: {
+          ...revealedState.publicVariantState,
+          terminalSecretGuard: guard,
+        },
+      };
+      const outcomeLabel =
+        terminalStatus.status === 'checkmate' ? 'Checkmate' : 'Stalemate';
+      return {
+        allowed: false,
+        state: revealedState,
+        revealedPieceId: enemySecretId,
+        reason: 'hidden-queen-check',
+        message: `${outcomeLabel}. ${formatTerminalSecretGuard(guard)}`,
+      };
+    }
 
     return {
       allowed: false,
@@ -499,23 +684,77 @@ export const hiddenQueenRuleset: Ruleset<
     };
   },
 
+  endConditions(state, baseResult) {
+    if (baseResult.status !== 'ongoing') {
+      return baseResult;
+    }
+    if (hasAnyTrueLegalMoveHQ(state)) {
+      return baseResult;
+    }
+    if (isSideInFullCheck(state, state.turn)) {
+      return { status: 'checkmate', winner: oppositeColor(state.turn) };
+    }
+    return { status: 'draw', reason: 'stalemate' };
+  },
+
   projectState(state, viewer: Viewer) {
-    const publicVariantState: HiddenQueenPublicVariantState = {
-      revealed: { ...state.publicVariantState.revealed },
+    const isGameOver = state.status.status !== 'ongoing';
+    const basePublic: HiddenQueenPublicVariantState = {
+      revealed: isGameOver
+        ? { w: true, b: true }
+        : { ...state.publicVariantState.revealed },
       revealEvents: state.publicVariantState.revealEvents.map((e) => ({ ...e })),
     };
+
+    let projectedBoard: (Piece | null)[] | undefined;
+    let publicVariantState: HiddenQueenPublicVariantState = basePublic;
+
+    if (isGameOver) {
+      const wSq = findPieceSquare(state.board, state.variantState.secrets.w);
+      const bSq = findPieceSquare(state.board, state.variantState.secrets.b);
+      const terminalSecretGuard = computeTerminalSecretGuard(state);
+      publicVariantState = {
+        ...basePublic,
+        gameOverSecrets: {
+          w: {
+            color: 'w',
+            pieceId: state.variantState.secrets.w,
+            square: wSq === -1 ? null : wSq,
+            revealedDuringGame: state.variantState.revealed.w,
+          },
+          b: {
+            color: 'b',
+            pieceId: state.variantState.secrets.b,
+            square: bSq === -1 ? null : bSq,
+            revealedDuringGame: state.variantState.revealed.b,
+          },
+        },
+        ...(terminalSecretGuard !== undefined ? { terminalSecretGuard } : {}),
+      };
+
+      // Reveal both unrevealed secret pieces visually as queens on game over.
+      let boardCopy = state.board.slice();
+      if (!state.variantState.revealed.w && wSq !== -1) {
+        boardCopy = promotePieceOnBoard(boardCopy, wSq, state.variantState.secrets.w);
+      }
+      if (!state.variantState.revealed.b && bSq !== -1) {
+        boardCopy = promotePieceOnBoard(boardCopy, bSq, state.variantState.secrets.b);
+      }
+      projectedBoard = boardCopy;
+    }
 
     const viewerSecret: HiddenQueenViewerSecret | null =
       viewer === 'spectator'
         ? null
         : {
             ownSecretPieceId: state.variantState.secrets[viewer],
-            revealed: state.variantState.revealed[viewer],
+            revealed: isGameOver ? true : state.variantState.revealed[viewer],
           };
 
     return {
       publicVariantState,
       viewerSecret,
+      ...(projectedBoard !== undefined ? { board: projectedBoard } : {}),
     };
   },
 };

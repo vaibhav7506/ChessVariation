@@ -525,11 +525,21 @@ export class RoomManager {
             };
           }
 
-          // Publicly reveal the enemy secret pawn on the room state, keep the
-          // same player's turn, broadcast the reveal to BOTH seats, and tell
-          // the mover to choose another move.
+          // Publicly reveal the enemy secret pawn on the room state. If the
+          // safety net ended the game (checkmate/stalemate), finish the room
+          // cleanly and broadcast to both seats.
           room.active = { kind: 'hidden-queen', state: res.state };
           room.updatedAt = now;
+          if (baseOf(room.active).status.status !== 'ongoing') {
+            room.phase = 'finished';
+            room.drawOfferFrom = null;
+            room.silentPremoveRejectUsed = { w: false, b: false };
+            return {
+              ok: true,
+              roomCode: room.code,
+              envelopes: broadcastRoom(room, this.disconnectForfeitMs),
+            };
+          }
           return {
             ok: false,
             roomCode: room.code,

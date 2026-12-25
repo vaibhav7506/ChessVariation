@@ -1,7 +1,9 @@
 import {
   algebraicToSquare,
+  asPieceId,
   createGame,
   getLegalMoves,
+  hiddenQueenRuleset,
   standardRuleset,
 } from '@hidden-queen/engine';
 import { describe, expect, it } from 'vitest';
@@ -143,5 +145,47 @@ describe('gameReducer controller', () => {
     s = gameReducer(s, { type: 'retry-bot' });
     expect(s.botError).toBeNull();
     expect(s.botRetryToken).toBe(prevToken + 1);
+  });
+
+  it('stops clocks and clears bot retry on hidden-queen safety-net checkmate', () => {
+    const mateFen = '5rk1/5pQ1/p7/1pp3B1/4P3/8/PP6/2KR4 b - - 0 27';
+    const mateState = createGame(hiddenQueenRuleset, {
+      fen: mateFen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      },
+    });
+    const syntheticOngoing = {
+      ...mateState,
+      status: { status: 'ongoing' as const },
+    };
+    let s = gameReducer(createInitialControllerState(), {
+      type: 'start-game',
+      mode: 'hidden-queen',
+      opponentType: 'bot',
+      humanColor: 'b',
+      clockConfig: BLITZ_3_2,
+    });
+    s = {
+      ...s,
+      setupPhase: 'active',
+      activeState: { kind: 'hidden-queen', state: syntheticOngoing },
+      legalMoves: getLegalMoves(syntheticOngoing, hiddenQueenRuleset),
+      clock: {
+        config: BLITZ_3_2,
+        remainingMs: { w: 180_000, b: 180_000 },
+        running: true,
+        lastTickAt: 1000,
+      },
+    };
+    const prevToken = s.botRetryToken;
+    s = gameReducer(s, { type: 'submit-san', san: 'Kxg7', now: 1200 });
+    expect(toPublicSnapshot(s).view.status).toEqual({ status: 'checkmate', winner: 'w' });
+    expect(s.clock?.running).toBe(false);
+    expect(s.sanError).toBeNull();
+    expect(s.botRetryToken).toBe(prevToken);
+    expect(s.legalMoves).toHaveLength(0);
+    expect(s.announcement).toContain("White's Secret Queen on b2 guarded g7.");
   });
 });

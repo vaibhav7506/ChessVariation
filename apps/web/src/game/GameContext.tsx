@@ -196,6 +196,7 @@ export function GameProvider({
     state.opponentType === 'bot' &&
     state.timeoutWinner === null &&
     baseState.status.status === 'ongoing' &&
+    state.legalMoves.length > 0 &&
     baseState.turn === botColor &&
     !state.review.open;
 

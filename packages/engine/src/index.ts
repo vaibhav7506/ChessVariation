@@ -42,14 +42,20 @@ export {
   isLegalMoveOnBoard,
   isSquareAttacked,
 } from './position.js';
-export { hiddenQueenRuleset } from './rulesets/hiddenQueen.js';
+export {
+  formatTerminalSecretGuard,
+  hasAnyTrueLegalMoveHQ,
+  hiddenQueenRuleset,
+} from './rulesets/hiddenQueen.js';
 export type {
+  GameOverSecretInfo,
   HiddenQueenPublicVariantState,
   HiddenQueenSetupConfig,
   HiddenQueenVariantState,
   HiddenQueenViewerSecret,
   RevealEvent,
   RevealReason,
+  TerminalSecretGuardInfo,
 } from './rulesets/hiddenQueen.js';
 export { standardRuleset } from './rulesets/standard.js';
 export {

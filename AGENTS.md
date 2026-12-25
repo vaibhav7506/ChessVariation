@@ -94,6 +94,11 @@ Piece becomes a normal queen from then on, with an animation:
     never a +8 material swing; quiet reveals no longer outrank normal quiet
     moves on ties; reveal-timing notes report "no clear difference" below 3%
     win-probability swing.
+  - `2.2.0`: Hidden Queen terminal detection (`endConditions` + `validateMove`
+    reject+reveal safety net) uses full-state legality so positions where every
+    escape is guarded by an unrevealed secret queen end immediately in
+    checkmate/stalemate (`#` in SAN); game-over `PlayerView` reveals both
+    secrets and attaches `terminalSecretGuard`.
 - Stack: React + Vite + TypeScript, Vitest + React Testing Library.
   State management: minimal (React `useReducer` + Context; no external store unless later phases require it).
 

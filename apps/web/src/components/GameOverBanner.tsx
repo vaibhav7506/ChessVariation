@@ -1,4 +1,8 @@
-import { estimateSingleGameElo } from '@hidden-queen/engine';
+import {
+  estimateSingleGameElo,
+  formatTerminalSecretGuard,
+  squareToAlgebraic,
+} from '@hidden-queen/engine';
 import { useMemo } from 'react';
 import { useGame } from '../game/GameContext.js';
 import { describeResult } from '../game/gameReducer.js';
@@ -50,10 +54,32 @@ export function GameOverBanner() {
           ? 'Game resigned'
           : 'Draw';
 
+  const terminalGuard = view.publicVariantState?.terminalSecretGuard;
+  const gameOverSecrets = view.publicVariantState?.gameOverSecrets;
+
   return (
     <section className="game-over-banner" role="status" aria-live="polite">
       <h2 className="game-over-title">{headline}</h2>
-      <p className="game-over-detail">{describeResult(view.status, timeoutWinner)}</p>
+      <p className="game-over-detail">
+        {describeResult(view.status, timeoutWinner)}
+        {terminalGuard !== undefined ? ` ${formatTerminalSecretGuard(terminalGuard)}` : ''}
+      </p>
+      {gameOverSecrets !== undefined && (
+        <p className="help-text">
+          Secrets revealed — White:{' '}
+          <strong className="mono">
+            {gameOverSecrets.w.square !== null
+              ? squareToAlgebraic(gameOverSecrets.w.square)
+              : 'captured'}
+          </strong>
+          , Black:{' '}
+          <strong className="mono">
+            {gameOverSecrets.b.square !== null
+              ? squareToAlgebraic(gameOverSecrets.b.square)
+              : 'captured'}
+          </strong>
+        </p>
+      )}
 
       {knowYourElo && review.status === 'running' && (
         <div className="elo-card elo-card--loading">

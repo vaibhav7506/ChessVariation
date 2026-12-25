@@ -1,4 +1,10 @@
-import { algebraicToSquare, asPieceId } from '@hidden-queen/engine';
+import {
+  algebraicToSquare,
+  asPieceId,
+  createGame,
+  formatTerminalSecretGuard,
+  hiddenQueenRuleset,
+} from '@hidden-queen/engine';
 import { describe, expect, it } from 'vitest';
 import { RoomManager } from '../src/roomManager.js';
 
@@ -278,6 +284,71 @@ describe('RoomManager authoritative server', () => {
     if (bState?.message.type === 'room-state') {
       expect(bState.message.payload.view.publicVariantState?.revealed.w).toBe(true);
       expect(bState.message.payload.view.board[algebraicToSquare('e4')]?.role).toBe('q');
+    }
+  });
+
+  it('finishes online Hidden Queen room on safety-net checkmate and exposes postGameSecrets + terminalSecretGuard', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('w', 'hidden-queen');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    manager.joinRoom('b', code);
+    manager.pickSecretPawn('w', asPieceId('w-p-b2'));
+    manager.pickSecretPawn('b', asPieceId('b-p-a7'));
+
+    const mateFen = '5rk1/5pQ1/p7/1pp3B1/4P3/8/PP6/2KR4 b - - 0 27';
+    const mateState = createGame(hiddenQueenRuleset, {
+      fen: mateFen,
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      },
+    });
+    const internalRooms = (manager as unknown as {
+      rooms: Map<
+        string,
+        {
+          active: { kind: string; state: unknown };
+          phase: string;
+          secretConfig: { whiteSecretPieceId: string; blackSecretPieceId: string } | null;
+        }
+      >;
+    }).rooms;
+    const room = internalRooms.get(code);
+    expect(room).toBeDefined();
+    if (room === undefined) return;
+    room.secretConfig = {
+      whiteSecretPieceId: asPieceId('w-p-b2'),
+      blackSecretPieceId: asPieceId('b-p-a6'),
+    };
+    room.active = {
+      kind: 'hidden-queen',
+      state: { ...mateState, status: { status: 'ongoing' } },
+    };
+
+    const res = manager.makeMove('b', {
+      from: algebraicToSquare('g8'),
+      to: algebraicToSquare('g7'),
+    });
+    expect(res.ok).toBe(true);
+    const wEnv = res.envelopes.find((e) => e.connectionId === 'w' && e.message.type === 'room-state');
+    const bEnv = res.envelopes.find((e) => e.connectionId === 'b' && e.message.type === 'room-state');
+    expect(wEnv?.message.type).toBe('room-state');
+    expect(bEnv?.message.type).toBe('room-state');
+    if (wEnv?.message.type === 'room-state' && bEnv?.message.type === 'room-state') {
+      expect(wEnv.message.payload.phase).toBe('finished');
+      expect(bEnv.message.payload.phase).toBe('finished');
+      expect(wEnv.message.payload.view.status).toEqual({ status: 'checkmate', winner: 'w' });
+      expect(bEnv.message.payload.view.status).toEqual({ status: 'checkmate', winner: 'w' });
+      expect(bEnv.message.payload.postGameSecrets).toEqual({
+        whiteSecretPieceId: asPieceId('w-p-b2'),
+        blackSecretPieceId: asPieceId('b-p-a6'),
+      });
+      const guard = bEnv.message.payload.view.publicVariantState?.terminalSecretGuard;
+      expect(guard).toBeDefined();
+      if (guard !== undefined) {
+        expect(formatTerminalSecretGuard(guard)).toBe("White's Secret Queen on b2 guarded g7.");
+      }
     }
   });
 });

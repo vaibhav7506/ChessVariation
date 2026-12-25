@@ -21,7 +21,7 @@ import {
  * Bump whenever evaluation weights, search logic, or rules change so cached
  * post-game reviews in client storage invalidate cleanly.
  */
-export const ENGINE_VERSION = '2.1.0';
+export const ENGINE_VERSION = '2.2.0';
 
 /**
  * Win-probability difference (percentage points) below which reveal timing

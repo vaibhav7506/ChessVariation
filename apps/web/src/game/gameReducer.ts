@@ -468,6 +468,8 @@ function commitMove(
         })();
 
   if (!applied.ok) {
+    const rejBase = getBaseState(applied.active);
+    const isNowOver = rejBase.status.status !== 'ongoing';
     return {
       ...state,
       activeState: applied.active,
@@ -475,10 +477,19 @@ function commitMove(
       selectedSquare: null,
       pendingPromotion: null,
       botThinking: false,
-      botRetryToken: state.botRetryToken + 1,
+      botRetryToken: isNowOver ? state.botRetryToken : state.botRetryToken + 1,
       peeking: false,
-      announcement: applied.message,
-      sanError: applied.message,
+      drawOfferFrom: isNowOver ? null : state.drawOfferFrom,
+      confirmingResign: isNowOver ? false : state.confirmingResign,
+      premove: isNowOver ? null : state.premove,
+      clock:
+        isNowOver && state.clock
+          ? { ...state.clock, running: false, lastTickAt: null }
+          : state.clock,
+      announcement: isNowOver
+        ? `${describeResult(rejBase.status, null)} ${applied.message}`
+        : applied.message,
+      sanError: isNowOver ? null : applied.message,
     };
   }
 
@@ -1000,15 +1011,27 @@ export function gameReducer(
               HiddenQueenPublicVariantState
             >,
           };
+          const rejBase = getBaseState(revealedActive);
+          const isNowOver = rejBase.status.status !== 'ongoing';
           return {
             ...state,
             activeState: revealedActive,
             legalMoves: getLegalForActive(revealedActive),
             selectedSquare: null,
             pendingPromotion: null,
+            botThinking: false,
             peeking: false,
-            announcement: err.message,
-            sanError: err.message,
+            drawOfferFrom: isNowOver ? null : state.drawOfferFrom,
+            confirmingResign: isNowOver ? false : state.confirmingResign,
+            premove: isNowOver ? null : state.premove,
+            clock:
+              isNowOver && state.clock
+                ? { ...state.clock, running: false, lastTickAt: null }
+                : state.clock,
+            announcement: isNowOver
+              ? `${describeResult(rejBase.status, null)} ${err.message}`
+              : err.message,
+            sanError: isNowOver ? null : err.message,
           };
         }
         const message = err instanceof Error ? err.message : 'Invalid move';

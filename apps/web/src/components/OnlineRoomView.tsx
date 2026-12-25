@@ -1,6 +1,7 @@
 import {
   FILES,
   fileOf,
+  formatTerminalSecretGuard,
   isLightSquare,
   makeSquare,
   rankOf,
@@ -990,6 +991,9 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
             <h2 className="game-over-title">Game over</h2>
             <p className="game-over-detail">
               {describeResult(room.view.status, null)}
+              {room.view.publicVariantState?.terminalSecretGuard !== undefined
+                ? ` ${formatTerminalSecretGuard(room.view.publicVariantState.terminalSecretGuard)}`
+                : ''}
             </p>
             {room.postGameSecrets !== undefined && (
               <p className="help-text">
