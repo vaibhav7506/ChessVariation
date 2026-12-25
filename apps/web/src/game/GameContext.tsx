@@ -17,6 +17,7 @@ import {
   type Dispatch,
   type ReactNode,
 } from 'react';
+import { EvalWorkerClient } from './evalWorkerClient.js';
 import {
   createInitialControllerState,
   gameReducer,
@@ -25,6 +26,16 @@ import {
   type GameAction,
 } from './gameReducer.js';
 import type { PublicGameSnapshot } from './gameTypes.js';
+import {
+  getLiveEvalAvailability,
+  getLiveEvalProfile,
+  isMobileViewport,
+  loadShowEvalPreference,
+  saveShowEvalPreference,
+  shouldComputeLiveEval,
+  type LiveEvalAvailability,
+  type LiveEvalState,
+} from './liveEval.js';
 import {
   loadMutedPreference,
   playChessSound,
@@ -39,6 +50,10 @@ interface GameContextValue {
   readonly cancelReview: () => void;
   readonly muted: boolean;
   readonly toggleMute: () => void;
+  readonly showEval: boolean;
+  readonly toggleShowEval: () => void;
+  readonly liveEvalAvailability: LiveEvalAvailability;
+  readonly liveEval: LiveEvalState | null;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -46,19 +61,29 @@ const GameContext = createContext<GameContextValue | null>(null);
 export interface GameProviderProps {
   readonly children: ReactNode;
   readonly workerClient?: EngineWorkerClient;
+  readonly evalWorkerClient?: EvalWorkerClient;
 }
 
-export function GameProvider({ children, workerClient }: GameProviderProps) {
+export function GameProvider({
+  children,
+  workerClient,
+  evalWorkerClient,
+}: GameProviderProps) {
   const [state, dispatch] = useReducer(
     gameReducer,
     undefined,
     createInitialControllerState,
   );
   const ownedClientRef = useRef<EngineWorkerClient | null>(null);
+  const ownedEvalClientRef = useRef<EvalWorkerClient | null>(null);
   const stateRef = useRef(state);
   const prevHistoryLenRef = useRef(0);
   const mutedRef = useRef(false);
   const [muted, setMuted] = useState(() => loadMutedPreference());
+  const [showEval, setShowEval] = useState(() => loadShowEvalPreference());
+  const [liveEvalRecord, setLiveEvalRecord] = useState<
+    (LiveEvalState & { readonly sessionKey: string }) | null
+  >(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -76,6 +101,14 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
     });
   }, []);
 
+  const toggleShowEval = useCallback(() => {
+    setShowEval((prev) => {
+      const next = !prev;
+      saveShowEvalPreference(next);
+      return next;
+    });
+  }, []);
+
   const getClient = useCallback(() => {
     if (workerClient !== undefined) {
       return workerClient;
@@ -84,13 +117,24 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
     return ownedClientRef.current;
   }, [workerClient]);
 
+  const getEvalClient = useCallback(() => {
+    if (evalWorkerClient !== undefined) {
+      return evalWorkerClient;
+    }
+    ownedEvalClientRef.current ??= new EvalWorkerClient();
+    return ownedEvalClientRef.current;
+  }, [evalWorkerClient]);
+
   useEffect(() => {
     return () => {
       if (workerClient === undefined) {
         ownedClientRef.current?.cancel();
       }
+      if (evalWorkerClient === undefined) {
+        ownedEvalClientRef.current?.cancel();
+      }
     };
-  }, [workerClient]);
+  }, [evalWorkerClient, workerClient]);
 
   const isClockRunning =
     state.clock?.running === true &&
@@ -233,9 +277,160 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
 
   const snapshot = useMemo(() => toPublicSnapshot(state), [state]);
 
-  // Automatically trigger background review when a "Know your Elo" game ends.
   const isFinished =
     state.timeoutWinner !== null || baseState.status.status !== 'ongoing';
+
+  const liveEvalAvailability = useMemo(
+    () =>
+      getLiveEvalAvailability({
+        mode: state.mode,
+        opponentType: state.opponentType,
+        isOnline: false,
+      }),
+    [state.mode, state.opponentType],
+  );
+
+  // Live evaluation orchestration (strictly dedicated worker, PlayerView-only for HQ).
+  const sessionKey = `${state.screen}:${state.mode}:${state.opponentType}:${state.humanColor}:${state.whiteSecretPick ?? ''}:${state.blackSecretPick ?? ''}`;
+  const runLiveEval = shouldComputeLiveEval({
+    enabled: showEval,
+    screen: state.screen,
+    setupPhase: state.setupPhase,
+    mode: state.mode,
+    opponentType: state.opponentType,
+    isOnline: false,
+    reviewOpen: state.review.open,
+    isFinished,
+    turn: baseState.turn,
+    humanColor: state.humanColor,
+  });
+
+  useEffect(() => {
+    const evalClient = getEvalClient();
+    if (!runLiveEval) {
+      evalClient.cancel();
+      return;
+    }
+
+    const current = stateRef.current;
+    const currentBase = getBaseState(current.activeState);
+    const ply = currentBase.history.length;
+    const currentSessionKey = sessionKey;
+    const mobile = isMobileViewport();
+    const profile = getLiveEvalProfile(current.mode, mobile);
+
+    let stopWorker: (() => void) | null = null;
+    const timer = window.setTimeout(() => {
+      const latest = stateRef.current;
+      const latestBase = getBaseState(latest.activeState);
+      if (latestBase.status.status !== 'ongoing') {
+        return;
+      }
+      if (latest.activeState.kind === 'hidden-queen') {
+        const view = project(
+          latest.activeState.state,
+          latest.humanColor,
+          hiddenQueenRuleset,
+        );
+        stopWorker = evalClient.analyzeHiddenQueen(
+          {
+            view,
+            minDepth: profile.minDepth,
+            maxDepth: profile.maxDepth,
+            timeLimitMs: profile.timeLimitMs,
+            sampleCount: profile.sampleCount,
+          },
+          {
+            onUpdate(update) {
+              if (update.depth < profile.minDepth) {
+                return;
+              }
+              setLiveEvalRecord({
+                scoreCpWhite: update.scoreCpWhite,
+                depth: update.depth,
+                isBelief: update.isBelief,
+                pending: !update.done,
+                ply,
+                sessionKey: currentSessionKey,
+              });
+            },
+          },
+        );
+      } else {
+        stopWorker = evalClient.analyzeStandard(
+          {
+            fen: formatFen(latest.activeState.state),
+            minDepth: profile.minDepth,
+            maxDepth: profile.maxDepth,
+            timeLimitMs: profile.timeLimitMs,
+          },
+          {
+            onUpdate(update) {
+              if (update.depth < profile.minDepth) {
+                return;
+              }
+              setLiveEvalRecord({
+                scoreCpWhite: update.scoreCpWhite,
+                depth: update.depth,
+                isBelief: update.isBelief,
+                pending: !update.done,
+                ply,
+                sessionKey: currentSessionKey,
+              });
+            },
+          },
+        );
+      }
+    }, profile.debounceMs);
+
+    return () => {
+      window.clearTimeout(timer);
+      stopWorker?.();
+      evalClient.cancel();
+    };
+  }, [
+    baseState.history.length,
+    baseState.turn,
+    getEvalClient,
+    revealCount,
+    runLiveEval,
+    sessionKey,
+  ]);
+
+  const liveEval = useMemo<LiveEvalState | null>(() => {
+    if (
+      !showEval ||
+      !liveEvalAvailability.available ||
+      state.screen !== 'playing' ||
+      state.setupPhase !== 'active' ||
+      isFinished ||
+      liveEvalRecord === null ||
+      liveEvalRecord.sessionKey !== sessionKey
+    ) {
+      return null;
+    }
+    return {
+      scoreCpWhite: liveEvalRecord.scoreCpWhite,
+      depth: liveEvalRecord.depth,
+      isBelief: liveEvalRecord.isBelief,
+      ply: liveEvalRecord.ply,
+      pending:
+        liveEvalRecord.pending ||
+        (runLiveEval && liveEvalRecord.ply !== baseState.history.length),
+    };
+  }, [
+    baseState.history.length,
+    isFinished,
+    liveEvalAvailability.available,
+    liveEvalRecord,
+    runLiveEval,
+    sessionKey,
+    showEval,
+    state.screen,
+    state.setupPhase,
+  ]);
+
+  // Automatically trigger background review when a "Know your Elo" game ends.
   const shouldAutoEloReview =
     state.screen === 'playing' &&
     state.knowYourElo &&
@@ -269,8 +464,29 @@ export function GameProvider({ children, workerClient }: GameProviderProps) {
   }, [snapshot.latestRevealEvent, snapshot.view.lastMove, snapshot.view.moveCount]);
 
   const value = useMemo(
-    () => ({ snapshot, dispatch, startReview, cancelReview, muted, toggleMute }),
-    [snapshot, startReview, cancelReview, muted, toggleMute],
+    () => ({
+      snapshot,
+      dispatch,
+      startReview,
+      cancelReview,
+      muted,
+      toggleMute,
+      showEval,
+      toggleShowEval,
+      liveEvalAvailability,
+      liveEval,
+    }),
+    [
+      snapshot,
+      startReview,
+      cancelReview,
+      muted,
+      toggleMute,
+      showEval,
+      toggleShowEval,
+      liveEvalAvailability,
+      liveEval,
+    ],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

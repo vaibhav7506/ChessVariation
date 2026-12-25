@@ -101,7 +101,7 @@ export function ReviewPanel() {
             Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval + mobility/pawn structure).
             Shallow search can miss long-range tactics, so treat &ldquo;mistake&rdquo; and
             &ldquo;blunder&rdquo; tags as rough hints. Select or hover any point on the graph to
-            inspect the position and best-move arrow.
+            inspect the position, eval bar, and best-move arrow.
           </p>
 
           <div className="accuracy-grid">
@@ -160,6 +160,19 @@ export function ReviewPanel() {
                 Full Truth
               </button>
             </div>
+          )}
+
+          {isHQ && (
+            <p className="eval-legend">
+              <span className="eval-legend-bar">
+                <span className="legend-swatch" aria-hidden="true" />
+                Bar fill: <strong>Belief</strong> (player&apos;s view)
+              </span>
+              <span className="eval-legend-bar">
+                <span className="legend-marker" aria-hidden="true" />
+                Marker: <strong>Truth</strong> (all secrets known)
+              </span>
+            </p>
           )}
 
           <EvalGraph

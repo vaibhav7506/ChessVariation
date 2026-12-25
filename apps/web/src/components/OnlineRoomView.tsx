@@ -19,6 +19,7 @@ import {
   type OnlineRulesetId,
 } from '../game/onlineClient.js';
 import { describeResult, describeRevealReason } from '../game/gameReducer.js';
+import { getLiveEvalAvailability } from '../game/liveEval.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
 import { ChessPiece } from './PieceSprite.js';
 
@@ -507,6 +508,13 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               {props.error}
             </p>
           )}
+          <p className="help-text eval-unavailable-note">
+            {getLiveEvalAvailability({
+              mode: room.rulesetId,
+              opponentType: 'human',
+              isOnline: true,
+            }).reason}
+          </p>
         </section>
 
         {room.phase === 'waiting-for-opponent' && (

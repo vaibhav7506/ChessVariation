@@ -101,6 +101,21 @@ Both run off the main thread in `apps/web/src/workers/engineWorker.ts` (`~29 kB`
 - **UX Polish**: smooth piece sliding animations (`prefers-reduced-motion` safe) and 4 synthesized Web Audio cues (`move`, `capture`, `check`, `reveal`) with a persistent mute toggle — zero external audio files.
 - **Honest strength & review limits**: Stockfish WASM (`GPL-3.0`) was intentionally skipped so everything runs on our zero-dependency TypeScript engine (`Easy: depth 2`, `Medium: depth 5`, `Hard: 1.5s budget / d8–10 avg`). Review always shows search depth + `tapered MG/EG` caveat.
 
+## Win Meter (Evaluation Bar)
+
+`<EvalBar />` (`apps/web/src/components/EvalBar.tsx`) displays a chess.com-style win-probability bar beside the board on desktop and as a thin horizontal bar directly above the full-width board on mobile (`<768px`), flipping with board orientation and respecting `prefers-reduced-motion` and the High Contrast theme.
+
+- **Single source of math**: centipawns map to win probability (`0..1`) via the engine's existing `cpToWinProb` formula (`packages/engine/src/search/winProb.ts`). Mate scores map to `100%`/`0%` (`M3` / `-M3`), and finished games show the result (`1-0`, `0-1`, `½-½`).
+- **Accessibility**: `role="meter"` with full `aria-label` (win %, eval, depth, and Belief/Truth when applicable), keyboard-focusable tooltip (`Escape` to close), numeric label on the advantaged color's side, and a distinct Truth marker in Hidden Queen review.
+- **Post-game review**: follows the selected ply. In **Hidden Queen** review, the main fill shows the **Belief** eval (mover's `PlayerView`) and a separate marker shows **Truth** (all secrets known), explained in the legend and tooltip.
+- **Opt-in live meter & privacy / anti-cheat rules** (toggle **Show evaluation**, OFF by default, persisted in `localStorage` under `hq-show-eval`):
+  - **Standard (pass-and-play & vs bot)**: available.
+  - **Hidden Queen vs bot**: available **only** from the human player's `PlayerView` (determinized **Belief** eval, computed on the human's turn while holding the prior value during the bot's turn). Never uses `FullState` or Truth eval live; runtime guard `assertPlayerViewOnly()` enforces this before posting to the worker.
+  - **Hidden Queen pass-and-play**: **unavailable** (both players share the screen).
+  - **Online rooms**: **unavailable** (anti-cheat; toggle is hidden with an explanation).
+  - **Dedicated worker & throttling**: runs in `apps/web/src/workers/evalWorker.ts` (separate from the bot/review worker `engineWorker.ts`), cancels stale searches on every move, holds the prior value until `minDepth` completes (no flicker), and uses lower depth/time/longer debounce on mobile (`<768px`).
+- **Honest accuracy caveat**: values are **approximate** and depend on the custom TypeScript engine's shallow in-browser search depth (`depth 2–6` live depending on mode/device; `depth 2–4` or `6` in review) — not Stockfish/NNUE strength. Treat evaluations as rough directional feedback rather than exact tactical verdicts.
+
 ### Bot Elo Benchmarks (vs. Stockfish 19 — External CLI Only)
 
 Measured locally against **Stockfish 19** (109 MiB NNUE, 1 thread, 32 MB hash) strictly as an **external** CLI opponent (Stockfish is **not** bundled or added as a dependency — see licensing below). Matches use **25 balanced opening positions**, alternating White and Black.

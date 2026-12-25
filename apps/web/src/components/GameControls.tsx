@@ -1,7 +1,7 @@
 import { useGame } from '../game/GameContext.js';
 
 export function GameControls() {
-  const { snapshot, dispatch } = useGame();
+  const { snapshot, dispatch, showEval, toggleShowEval, liveEvalAvailability } = useGame();
   const {
     mode,
     setupPhase,
@@ -127,6 +127,32 @@ export function GameControls() {
           </button>
         )}
       </div>
+
+      {isActive && !isFinished && (
+        <div className="eval-controls">
+          {liveEvalAvailability.available ? (
+            <>
+              <label className="remind-toggle">
+                <input
+                  type="checkbox"
+                  checked={showEval}
+                  onChange={toggleShowEval}
+                />
+                <span>Show evaluation</span>
+              </label>
+              {mode === 'hidden-queen' && (
+                <p className="help-text">
+                  Belief eval from your view only · approx.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="help-text eval-unavailable-note">
+              {liveEvalAvailability.reason}
+            </p>
+          )}
+        </div>
+      )}
 
       {mode === 'hidden-queen' && isActive && !isFinished && (
         <div className="remind-controls">

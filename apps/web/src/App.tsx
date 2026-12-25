@@ -1,8 +1,9 @@
 import { squareToAlgebraic, type Color } from '@hidden-queen/engine';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
 import { Clock } from './components/Clock.js';
+import { EvalBar } from './components/EvalBar.js';
 import { GameControls } from './components/GameControls.js';
 import { GameOverBanner } from './components/GameOverBanner.js';
 import { KeyboardMoveInput } from './components/KeyboardMoveInput.js';
@@ -13,6 +14,12 @@ import { OnlineRoomView } from './components/OnlineRoomView.js';
 import { ChessPiece, PieceSprite } from './components/PieceSprite.js';
 import { ReviewPanel } from './components/ReviewPanel.js';
 import { CurtainOverlay, SecretSetupBanner } from './components/SecretSetupOverlay.js';
+import {
+  cpToWhiteWinProb01,
+  formatEvalLabel,
+  gameResultToEvalBar,
+  type EvalBarDisplay,
+} from './game/evalBar.js';
 import { GameProvider, useGame } from './game/GameContext.js';
 
 type ThemeId = 'linen-sage' | 'warm-walnut' | 'obsidian-slate';
@@ -96,7 +103,7 @@ function MatchConsoleHeader() {
 }
 
 function GameWorkspace() {
-  const { snapshot } = useGame();
+  const { snapshot, showEval, liveEval, liveEvalAvailability } = useGame();
   const isPickingBlack = snapshot.setupPhase === 'pick-black';
   const effectiveFlipped =
     isPickingBlack
@@ -108,11 +115,72 @@ function GameWorkspace() {
   const bottomColor: Color = effectiveFlipped ? 'b' : 'w';
   const reveal = snapshot.latestRevealEvent;
 
+  const evalBarData = useMemo<(EvalBarDisplay & { readonly pending?: boolean }) | null>(() => {
+    const { review, view, timeoutWinner, setupPhase } = snapshot;
+    if (setupPhase !== 'active') {
+      return null;
+    }
+
+    if (review.open && review.report !== null && review.selectedPly !== null) {
+      const move = review.report.moves.find((m) => m.ply === review.selectedPly);
+      if (move !== undefined) {
+        const isHQ = review.report.rulesetId === 'hidden-queen';
+        const truthProb = move.winProbAfterWhite / 100;
+        const truthLabel = formatEvalLabel(move.evalAfterWhiteCp);
+        if (isHQ && move.beliefEvalAfterWhiteCp !== undefined) {
+          return {
+            whiteWinProb: cpToWhiteWinProb01(move.beliefEvalAfterWhiteCp),
+            label: formatEvalLabel(move.beliefEvalAfterWhiteCp),
+            depth: move.depth,
+            isBeliefMain: true,
+            truthWinProb: truthProb,
+            truthLabel,
+          };
+        }
+        return {
+          whiteWinProb: truthProb,
+          label: truthLabel,
+          depth: move.depth,
+        };
+      }
+    }
+
+    const resultBar = gameResultToEvalBar(view.status, timeoutWinner);
+    if (resultBar !== null) {
+      return resultBar;
+    }
+
+    if (showEval && liveEvalAvailability.available && liveEval !== null) {
+      return {
+        whiteWinProb: cpToWhiteWinProb01(liveEval.scoreCpWhite),
+        label: formatEvalLabel(liveEval.scoreCpWhite),
+        depth: liveEval.depth,
+        isBeliefMain: liveEval.isBelief,
+        pending: liveEval.pending,
+      };
+    }
+
+    return null;
+  }, [liveEval, liveEvalAvailability.available, showEval, snapshot]);
+
   return (
     <main className="game-layout">
       <CurtainOverlay />
-      <div className="board-column">
+      <div className={`board-column${evalBarData !== null ? ' board-column--with-eval' : ''}`}>
         <PlayerStrip color={topColor} />
+        {evalBarData !== null && (
+          <EvalBar
+            whiteWinProb={evalBarData.whiteWinProb}
+            label={evalBarData.label}
+            {...(evalBarData.depth !== undefined ? { depth: evalBarData.depth } : {})}
+            flipped={effectiveFlipped}
+            {...(evalBarData.isGameOver !== undefined ? { isGameOver: evalBarData.isGameOver } : {})}
+            {...(evalBarData.truthWinProb !== undefined ? { truthWinProb: evalBarData.truthWinProb } : {})}
+            {...(evalBarData.truthLabel !== undefined ? { truthLabel: evalBarData.truthLabel } : {})}
+            {...(evalBarData.isBeliefMain !== undefined ? { isBeliefMain: evalBarData.isBeliefMain } : {})}
+            {...(evalBarData.pending !== undefined ? { pending: evalBarData.pending } : {})}
+          />
+        )}
         <Board />
         <PlayerStrip color={bottomColor} />
       </div>
