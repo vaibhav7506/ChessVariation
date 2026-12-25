@@ -27,8 +27,15 @@ import {
   type PromotionRole,
   type RevealEvent,
   type RevealReason,
+  type ReviewedMove,
   type Square,
 } from '@hidden-queen/engine';
+import { buildCoachLine } from './coachLine.js';
+import {
+  PREMOVE_CANCELLED_MESSAGE,
+  PREMOVE_SET_MESSAGE,
+  type Premove,
+} from './premove.js';
 import {
   BOT_DIFFICULTIES,
   type BotDifficultyConfig,
@@ -39,6 +46,7 @@ import {
   type PendingPromotion,
   type PublicGameSnapshot,
   type ReviewUiState,
+  type ReviewViewMode,
   type ScreenMode,
   type SetupPhase,
 } from './gameTypes.js';
@@ -92,6 +100,8 @@ export interface ControllerState {
   readonly selectedSquare: Square | null;
   readonly focusedSquare: Square;
   readonly pendingPromotion: PendingPromotion | null;
+  readonly premove: Premove | null;
+  readonly premoveNotice: string | null;
   readonly drawOfferFrom: Color | null;
   readonly confirmingResign: boolean;
   readonly flipped: boolean;
@@ -123,6 +133,10 @@ export type GameAction =
   | { readonly type: 'attempt-move'; readonly from: Square; readonly to: Square; readonly now: number }
   | { readonly type: 'choose-promotion'; readonly role: PromotionRole; readonly now: number }
   | { readonly type: 'cancel-promotion' }
+  | { readonly type: 'set-premove'; readonly premove: Premove }
+  | { readonly type: 'cancel-premove' }
+  | { readonly type: 'clear-premove-notice' }
+  | { readonly type: 'execute-premove'; readonly now: number }
   | { readonly type: 'submit-san'; readonly san: string; readonly now: number }
   | { readonly type: 'set-bot-thinking'; readonly thinking: boolean }
   | { readonly type: 'set-bot-error'; readonly message: string | null }
@@ -141,19 +155,35 @@ export type GameAction =
   | { readonly type: 'open-review' }
   | { readonly type: 'review-started'; readonly total: number; readonly openPanel?: boolean }
   | { readonly type: 'review-progress'; readonly done: number; readonly total: number }
-  | { readonly type: 'review-completed'; readonly report: GameReviewReport }
+  | {
+      readonly type: 'review-move-batch';
+      readonly moves: readonly ReviewedMove[];
+      readonly done: number;
+      readonly total: number;
+    }
+  | {
+      readonly type: 'review-completed';
+      readonly report: GameReviewReport;
+      readonly cacheHit?: boolean;
+    }
   | { readonly type: 'review-failed'; readonly error: string }
   | { readonly type: 'review-cancelled' }
   | { readonly type: 'close-review' }
+  | { readonly type: 'set-review-view-mode'; readonly viewMode: ReviewViewMode }
+  | { readonly type: 'toggle-review-best-move' }
   | { readonly type: 'select-review-ply'; readonly ply: number | null };
 
 const EMPTY_REVIEW: ReviewUiState = {
   open: false,
   status: 'idle',
+  viewMode: 'summary',
   progress: null,
+  streamedMoves: [],
   report: null,
+  cacheHit: false,
   error: null,
   selectedPly: null,
+  showBestMove: false,
 };
 
 const DEFAULT_BOT_DIFFICULTY: BotDifficultyConfig =
@@ -344,6 +374,8 @@ export function createInitialControllerState(): ControllerState {
     selectedSquare: null,
     focusedSquare: algebraicToSquare('e2'),
     pendingPromotion: null,
+    premove: null,
+    premoveNotice: null,
     drawOfferFrom: null,
     confirmingResign: false,
     flipped: false,
@@ -552,6 +584,8 @@ export function gameReducer(
           selectedSquare: null,
           focusedSquare: algebraicToSquare(botWhitePick !== null ? 'e7' : 'e2'),
           pendingPromotion: null,
+          premove: null,
+          premoveNotice: null,
           drawOfferFrom: null,
           confirmingResign: false,
           flipped: initialFlipped,
@@ -588,6 +622,8 @@ export function gameReducer(
         selectedSquare: null,
         focusedSquare: algebraicToSquare('e2'),
         pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
         drawOfferFrom: null,
         confirmingResign: false,
         flipped: initialFlipped,
@@ -608,6 +644,8 @@ export function gameReducer(
         ...state,
         screen: 'mode-select',
         pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
         confirmingResign: false,
         peeking: false,
         botThinking: false,
@@ -796,6 +834,121 @@ export function gameReducer(
     case 'cancel-promotion':
       return { ...state, pendingPromotion: null };
 
+    case 'set-premove': {
+      if (
+        state.opponentType !== 'bot' ||
+        state.setupPhase !== 'active' ||
+        isGameFinished(state) ||
+        state.review.open ||
+        isHumanTurn(state)
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        premove: action.premove,
+        premoveNotice: null,
+        selectedSquare: null,
+        pendingPromotion: null,
+        announcement: PREMOVE_SET_MESSAGE,
+      };
+    }
+
+    case 'cancel-premove':
+      if (state.premove === null) {
+        return state;
+      }
+      return {
+        ...state,
+        premove: null,
+        selectedSquare: null,
+        announcement: PREMOVE_CANCELLED_MESSAGE,
+      };
+
+    case 'clear-premove-notice':
+      return { ...state, premoveNotice: null };
+
+    case 'execute-premove': {
+      const pm = state.premove;
+      if (pm === null) {
+        return state;
+      }
+      if (
+        state.opponentType !== 'bot' ||
+        state.setupPhase !== 'active' ||
+        isGameFinished(state) ||
+        state.review.open ||
+        !isHumanTurn(state)
+      ) {
+        return { ...state, premove: null };
+      }
+
+      const moveInput =
+        pm.promotion !== undefined
+          ? { from: pm.from, to: pm.to, promotion: pm.promotion }
+          : { from: pm.from, to: pm.to };
+
+      // Check legality strictly WITHOUT applying any hidden-queen reveal mutation.
+      const applied =
+        state.activeState.kind === 'standard'
+          ? (() => {
+              const r = tryApplyMove(state.activeState.state, moveInput, standardRuleset);
+              return r.ok
+                ? { ok: true as const, active: { kind: 'standard' as const, state: r.state } }
+                : { ok: false as const };
+            })()
+          : (() => {
+              const r = tryApplyMove(state.activeState.state, moveInput, hiddenQueenRuleset);
+              return r.ok
+                ? { ok: true as const, active: { kind: 'hidden-queen' as const, state: r.state } }
+                : { ok: false as const };
+            })();
+
+      if (!applied.ok) {
+        // Silent cancel: identical message & state regardless of WHY it was illegal
+        // (hidden queen self-check vs blocked vs captured). Never triggers reveal!
+        return {
+          ...state,
+          premove: null,
+          premoveNotice: PREMOVE_CANCELLED_MESSAGE,
+          selectedSquare: null,
+          pendingPromotion: null,
+          announcement: PREMOVE_CANCELLED_MESSAGE,
+        };
+      }
+
+      const prevActive = state.activeState;
+      const prevBase = getBaseState(prevActive);
+      const nextBase = getBaseState(applied.active);
+      const lastRec = nextBase.history[nextBase.history.length - 1];
+      const nextClock = advanceClockOnMove(
+        state.clock,
+        prevBase.turn,
+        nextBase.status.status === 'ongoing',
+        action.now,
+      );
+      return {
+        ...state,
+        activeState: applied.active,
+        undoStack: [...state.undoStack, captureUndoSnapshot(state)],
+        legalMoves: getLegalForActive(applied.active),
+        selectedSquare: null,
+        focusedSquare: lastRec?.move.to ?? pm.to,
+        pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
+        peeking: false,
+        drawOfferFrom: null,
+        confirmingResign: false,
+        clock: nextClock,
+        announcement:
+          lastRec !== undefined
+            ? describeMove(prevActive, applied.active, lastRec.move)
+            : 'Move played.',
+        sanError: null,
+      };
+    }
+
     case 'submit-san': {
       if (!isInteractivePlay(state) || !isHumanTurn(state)) {
         return state;
@@ -933,6 +1086,8 @@ export function gameReducer(
         legalMoves: getLegalForActive(snap.activeState),
         selectedSquare: null,
         pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
         botThinking: false,
         botError: null,
         botRetryToken: state.botRetryToken + 1,
@@ -973,6 +1128,8 @@ export function gameReducer(
         legalMoves: [],
         selectedSquare: null,
         pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
         confirmingResign: false,
         botThinking: false,
         peeking: false,
@@ -1008,6 +1165,8 @@ export function gameReducer(
         legalMoves: [],
         selectedSquare: null,
         pendingPromotion: null,
+        premove: null,
+        premoveNotice: null,
         drawOfferFrom: null,
         confirmingResign: false,
         botThinking: false,
@@ -1069,9 +1228,13 @@ export function gameReducer(
     case 'open-review':
       return {
         ...state,
+        premove: null,
+        premoveNotice: null,
         review: {
           ...state.review,
           open: true,
+          viewMode: 'summary',
+          showBestMove: false,
         },
       };
 
@@ -1081,10 +1244,14 @@ export function gameReducer(
         review: {
           open: action.openPanel ?? true,
           status: 'running',
+          viewMode: 'summary',
           progress: { done: 0, total: action.total },
+          streamedMoves: [],
           report: null,
+          cacheHit: false,
           error: null,
           selectedPly: null,
+          showBestMove: false,
         },
       };
 
@@ -1097,17 +1264,45 @@ export function gameReducer(
         },
       };
 
+    case 'review-move-batch': {
+      const merged = new Map<number, ReviewedMove>();
+      for (const m of state.review.streamedMoves) {
+        merged.set(m.ply, m);
+      }
+      for (const m of action.moves) {
+        merged.set(m.ply, m);
+      }
+      const nextMoves = Array.from(merged.values()).sort((a, b) => a.ply - b.ply);
+      return {
+        ...state,
+        review: {
+          ...state.review,
+          streamedMoves: nextMoves,
+          progress: { done: action.done, total: action.total },
+        },
+      };
+    }
+
     case 'review-completed':
       return {
         ...state,
         review: {
           open: state.review.open,
           status: 'done',
+          viewMode: 'summary',
           progress: null,
+          streamedMoves: action.report.moves,
           report: action.report,
+          cacheHit: action.cacheHit ?? false,
           error: null,
           selectedPly:
-            action.report.moves.length > 0 ? action.report.moves.length : null,
+            state.review.selectedPly !== null &&
+            state.review.selectedPly <= action.report.moves.length
+              ? state.review.selectedPly
+              : action.report.moves.length > 0
+                ? action.report.moves.length
+                : null,
+          showBestMove: false,
         },
       };
 
@@ -1127,10 +1322,7 @@ export function gameReducer(
       return {
         ...state,
         review: {
-          ...state.review,
-          open: false,
-          status: 'idle',
-          progress: null,
+          ...EMPTY_REVIEW,
         },
       };
 
@@ -1141,17 +1333,47 @@ export function gameReducer(
           ...state.review,
           open: false,
           selectedPly: null,
+          showBestMove: false,
         },
       };
 
-    case 'select-review-ply':
+    case 'set-review-view-mode':
       return {
         ...state,
         review: {
           ...state.review,
-          selectedPly: action.ply,
+          viewMode: action.viewMode,
         },
       };
+
+    case 'toggle-review-best-move':
+      return {
+        ...state,
+        review: {
+          ...state.review,
+          showBestMove: !state.review.showBestMove,
+        },
+      };
+
+    case 'select-review-ply': {
+      const moves = state.review.report?.moves ?? state.review.streamedMoves;
+      const picked =
+        action.ply !== null
+          ? moves.find((m) => m.ply === action.ply)
+          : undefined;
+      return {
+        ...state,
+        announcement:
+          picked !== undefined
+            ? `Ply ${picked.ply}: ${buildCoachLine(picked)}`
+            : state.announcement,
+        review: {
+          ...state.review,
+          selectedPly: action.ply,
+          showBestMove: false,
+        },
+      };
+    }
   }
 }
 
@@ -1208,6 +1430,14 @@ export function toPublicSnapshot(state: ControllerState): PublicGameSnapshot {
     selectedSquare: state.selectedSquare,
     focusedSquare: state.focusedSquare,
     pendingPromotion: state.pendingPromotion,
+    premove:
+      state.timeoutWinner !== null ||
+      state.setupPhase !== 'active' ||
+      state.review.open ||
+      getBaseState(state.activeState).status.status !== 'ongoing'
+        ? null
+        : state.premove,
+    premoveNotice: state.premoveNotice,
     drawOfferFrom: state.drawOfferFrom,
     confirmingResign: state.confirmingResign,
     flipped: state.flipped,

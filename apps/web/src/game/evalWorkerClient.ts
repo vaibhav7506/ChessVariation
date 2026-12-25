@@ -1,5 +1,6 @@
 import type {
   HiddenQueenPublicVariantState,
+  HiddenQueenSetupConfig,
   HiddenQueenViewerSecret,
   PlayerView,
 } from '@hidden-queen/engine';
@@ -12,6 +13,7 @@ export interface EvalUpdateOutput {
   readonly scoreCpWhite: number;
   readonly depth: number;
   readonly isBelief: boolean;
+  readonly bestMoveUci?: string | null;
   readonly done: boolean;
 }
 
@@ -84,6 +86,7 @@ export class EvalWorkerClient {
         scoreCpWhite: msg.scoreCpWhite,
         depth: msg.depth,
         isBelief: msg.isBelief,
+        ...(msg.bestMoveUci !== undefined ? { bestMoveUci: msg.bestMoveUci } : {}),
         done: msg.done,
       });
     };
@@ -147,6 +150,29 @@ export class EvalWorkerClient {
         maxDepth: params.maxDepth,
         timeLimitMs: params.timeLimitMs,
         sampleCount: params.sampleCount,
+      } as Omit<EvalWorkerRequest, 'id'>,
+      callbacks,
+    );
+  }
+
+  public analyzeSandboxHq(
+    params: {
+      readonly fen: string;
+      readonly setupConfig: HiddenQueenSetupConfig;
+      readonly minDepth: number;
+      readonly maxDepth: number;
+      readonly timeLimitMs: number;
+    },
+    callbacks: EvalAnalyzeCallbacks,
+  ): () => void {
+    return this.start(
+      {
+        type: 'analyze-sandbox-hq',
+        fen: params.fen,
+        setupConfig: params.setupConfig,
+        minDepth: params.minDepth,
+        maxDepth: params.maxDepth,
+        timeLimitMs: params.timeLimitMs,
       } as Omit<EvalWorkerRequest, 'id'>,
       callbacks,
     );

@@ -1,10 +1,12 @@
 import {
   createGame,
+  hiddenQueenRuleset,
   MATE_SCORE,
   searchBestMove,
   searchHiddenQueenFromView,
   standardRuleset,
   type HiddenQueenPublicVariantState,
+  type HiddenQueenSetupConfig,
   type HiddenQueenViewerSecret,
   type PlayerView,
 } from '@hidden-queen/engine';
@@ -29,6 +31,16 @@ export type EvalWorkerRequest =
       readonly maxDepth: number;
       readonly timeLimitMs: number;
       readonly sampleCount: number;
+    }
+  | {
+      /** Strictly for post-game review sandbox where both secrets are already public. */
+      readonly type: 'analyze-sandbox-hq';
+      readonly id: number;
+      readonly fen: string;
+      readonly setupConfig: HiddenQueenSetupConfig;
+      readonly minDepth: number;
+      readonly maxDepth: number;
+      readonly timeLimitMs: number;
     };
 
 export type EvalWorkerResponse =
@@ -39,6 +51,7 @@ export type EvalWorkerResponse =
       readonly scoreCpWhite: number;
       readonly depth: number;
       readonly isBelief: boolean;
+      readonly bestMoveUci?: string | null;
       readonly done: boolean;
     }
   | {
@@ -89,6 +102,54 @@ self.onmessage = (event: MessageEvent<EvalWorkerRequest>) => {
             scoreCpWhite: res.scoreCp * turnSign,
             depth: res.depth,
             isBelief: false,
+            bestMoveUci: res.bestMoveUci,
+            done: isLast,
+          });
+          if (isLast) {
+            return;
+          }
+        } else if (res.timedOut) {
+          return;
+        }
+      }
+      return;
+    }
+
+    // Post-game Hidden Queen sandbox (both secrets already public after game end).
+    if (req.type === 'analyze-sandbox-hq') {
+      const state = createGame(hiddenQueenRuleset, {
+        fen: req.fen,
+        setupConfig: req.setupConfig,
+      });
+      if (state.status.status !== 'ongoing') {
+        return;
+      }
+      const turnSign = state.turn === 'w' ? 1 : -1;
+      for (let depth = minDepth; depth <= maxDepth; depth++) {
+        const elapsed = Date.now() - startedAt;
+        const remaining = req.timeLimitMs - elapsed;
+        if (depth > minDepth && remaining < 80) {
+          break;
+        }
+        const budget = depth === minDepth ? req.timeLimitMs : Math.max(80, remaining);
+        const res = searchBestMove(state, hiddenQueenRuleset, {
+          maxDepth: depth,
+          timeLimitMs: budget,
+          useBook: false,
+        });
+        if (res.depth >= minDepth) {
+          const isLast =
+            depth === maxDepth ||
+            res.depth < depth ||
+            Math.abs(res.scoreCp) >= MATE_BOUND ||
+            Date.now() - startedAt >= req.timeLimitMs - 80;
+          post({
+            type: 'eval-update',
+            id: req.id,
+            scoreCpWhite: res.scoreCp * turnSign,
+            depth: res.depth,
+            isBelief: false,
+            bestMoveUci: res.bestMoveUci,
             done: isLast,
           });
           if (isLast) {

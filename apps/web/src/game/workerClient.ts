@@ -5,6 +5,7 @@ import type {
   HiddenQueenViewerSecret,
   MoveRecord,
   PlayerView,
+  ReviewedMove,
 } from '@hidden-queen/engine';
 import type {
   EngineWorkerRequest,
@@ -16,6 +17,20 @@ export interface SearchWorkerOutput {
   readonly scoreCp: number;
   readonly depth: number;
   readonly nodes: number;
+}
+
+export interface ReviewStreamBatch {
+  readonly rulesetId: 'standard' | 'hidden-queen';
+  readonly searchDepth: number;
+  readonly startFen: string;
+  readonly moves: readonly ReviewedMove[];
+  readonly done: number;
+  readonly total: number;
+}
+
+export interface ReviewCallbacks {
+  readonly onProgress?: (done: number, total: number) => void;
+  readonly onMoveBatch?: (batch: ReviewStreamBatch) => void;
 }
 
 /**
@@ -51,7 +66,7 @@ export class EngineWorkerClient {
 
   private run<T>(
     request: Omit<EngineWorkerRequest, 'id'>,
-    onProgress?: (done: number, total: number) => void,
+    callbacks?: ReviewCallbacks,
   ): Promise<T> {
     this.cancel();
     const id = this.nextId++;
@@ -66,7 +81,18 @@ export class EngineWorkerClient {
           return;
         }
         if (msg.type === 'review-progress') {
-          onProgress?.(msg.done, msg.total);
+          callbacks?.onProgress?.(msg.done, msg.total);
+          return;
+        }
+        if (msg.type === 'review-move-batch') {
+          callbacks?.onMoveBatch?.({
+            rulesetId: msg.rulesetId,
+            searchDepth: msg.searchDepth,
+            startFen: msg.startFen,
+            moves: msg.moves,
+            done: msg.done,
+            total: msg.total,
+          });
           return;
         }
         this.activeReject = null;
@@ -131,8 +157,14 @@ export class EngineWorkerClient {
       readonly timePerPlyMs: number;
       readonly sampleCount: number;
     },
-    onProgress?: (done: number, total: number) => void,
+    callbacksOrOnProgress?:
+      | ReviewCallbacks
+      | ((done: number, total: number) => void),
   ): Promise<GameReviewReport> {
+    const callbacks: ReviewCallbacks | undefined =
+      typeof callbacksOrOnProgress === 'function'
+        ? { onProgress: callbacksOrOnProgress }
+        : callbacksOrOnProgress;
     return this.run<GameReviewReport>(
       {
         type: 'review-game',
@@ -144,7 +176,7 @@ export class EngineWorkerClient {
         timePerPlyMs: params.timePerPlyMs,
         sampleCount: params.sampleCount,
       } as Omit<EngineWorkerRequest, 'id'>,
-      onProgress,
+      callbacks,
     );
   }
 }

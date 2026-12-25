@@ -28,6 +28,8 @@ export type ClientMessage =
       readonly from: Square;
       readonly to: Square;
       readonly promotion?: PromotionRole;
+      /** Optional client hint indicating this move came from a queued premove. */
+      readonly premove?: boolean;
     }
   | { readonly type: 'resign' }
   | { readonly type: 'offer-draw' }

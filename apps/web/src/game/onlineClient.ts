@@ -45,6 +45,7 @@ type OutboundMsg =
       readonly from: Square;
       readonly to: Square;
       readonly promotion?: PromotionRole;
+      readonly premove?: boolean;
     }
   | { readonly type: 'resign' }
   | { readonly type: 'offer-draw' }

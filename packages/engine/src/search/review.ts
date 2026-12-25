@@ -4,6 +4,7 @@ import {
   hiddenQueenRuleset,
   type HiddenQueenPublicVariantState,
   type HiddenQueenSetupConfig,
+  type RevealReason,
 } from '../rulesets/hiddenQueen.js';
 import { standardRuleset } from '../rulesets/standard.js';
 import type { Color, FullState, MoveRecord, PieceId, Ruleset } from '../types.js';
@@ -16,11 +17,19 @@ import {
   type MoveClassification,
 } from './winProb.js';
 
+/**
+ * Bump whenever evaluation weights, search logic, or rules change so cached
+ * post-game reviews in client storage invalidate cleanly.
+ */
+export const ENGINE_VERSION = '2.0.0';
+
 export interface ReviewedMove {
   readonly ply: number;
   readonly color: Color;
   readonly san: string;
   readonly uci: string;
+  /** FEN BEFORE the move was played (used for pre-move best-move view & sandbox). */
+  readonly fenBefore?: string;
   readonly fenAfter: string;
   /** Centipawn evaluation after the move from White's perspective ("the truth"). */
   readonly evalAfterWhiteCp: number;
@@ -30,6 +39,8 @@ export interface ReviewedMove {
   readonly evalAfterMoverCp?: number;
   /** Same-move centipawn loss (>= 0, 0 when the played move matches engine best). */
   readonly cpLoss?: number;
+  /** Win probability before the move from White's perspective [0..100]. */
+  readonly winProbBeforeWhite?: number;
   /** Win probability after the move from White's perspective [0..100]. */
   readonly winProbAfterWhite: number;
   /** In Hidden Queen mode, evaluation averaged over the mover's PlayerView belief. */
@@ -40,6 +51,8 @@ export interface ReviewedMove {
   readonly classification: MoveClassification;
   readonly depth: number;
   readonly revealedOnThisMove: boolean;
+  readonly revealedPieceId?: PieceId;
+  readonly revealReason?: RevealReason;
 }
 
 export interface SecretChoiceNote {
@@ -57,6 +70,7 @@ export interface RevealTimingNote {
 
 export interface GameReviewReport {
   readonly rulesetId: 'standard' | 'hidden-queen';
+  readonly engineVersion?: string;
   readonly searchDepth: number;
   readonly startFen: string;
   readonly moves: readonly ReviewedMove[];
@@ -71,6 +85,7 @@ export interface ReviewOptions {
   readonly timePerPlyMs?: number;
   readonly sampleCount?: number;
   readonly onProgress?: (completedPlies: number, totalPlies: number) => void;
+  readonly onMove?: (move: ReviewedMove, completedPlies: number, totalPlies: number) => void;
   readonly shouldCancel?: () => boolean;
 }
 
@@ -190,6 +205,10 @@ function reviewGeneric<
       readonly secretNotes: SecretChoiceNote[];
       readonly revealTimingNotes: RevealTimingNote[];
     };
+    readonly getRevealInfo?: (
+      nextState: FullState<TVariantState, TPublicVariant>,
+      ply: number,
+    ) => { readonly pieceId: PieceId; readonly reason: RevealReason } | undefined;
   },
 ): GameReviewReport {
   const depth = options.depth ?? 2;
@@ -217,6 +236,7 @@ function reviewGeneric<
       continue;
     }
     const mover = state.turn;
+    const fenBefore = formatFen(state);
     const preSearch = searchBestMove(state, ruleset, {
       maxDepth: depth,
       timeLimitMs: timePerPlyMs,
@@ -227,7 +247,20 @@ function reviewGeneric<
     });
 
     const evalBeforeMoverCp = preSearch.scoreCp;
+    const evalBeforeWhiteCp =
+      mover === 'w' ? evalBeforeMoverCp : -evalBeforeMoverCp;
     const winProbBeforeMover = cpToWinProb(evalBeforeMoverCp);
+    const winProbBeforeWhite = cpToWinProb(evalBeforeWhiteCp);
+
+    let bestMoveSan: string | undefined;
+    if (preSearch.bestMove !== null) {
+      try {
+        const bestAfter = applyMove(state, preSearch.bestMove, ruleset);
+        bestMoveSan = bestAfter.history[bestAfter.history.length - 1]?.san;
+      } catch {
+        bestMoveSan = undefined;
+      }
+    }
 
     const beliefEvalAfterWhiteCp = hooks?.evaluateBelief?.(
       state,
@@ -271,31 +304,50 @@ function reviewGeneric<
     losses[mover].push(winProbLoss);
     counts[mover][classification] += 1;
 
-    reviewed.push({
+    const revealMeta =
+      hooks?.getRevealInfo?.(nextState, i + 1) ?? undefined;
+
+    const reviewedMove: ReviewedMove = {
       ply: i + 1,
       color: mover,
       san: rec.san,
       uci: rec.uci,
+      fenBefore,
       fenAfter: formatFen(nextState),
       evalAfterWhiteCp,
       evalBeforeMoverCp,
       evalAfterMoverCp,
       cpLoss,
+      winProbBeforeWhite,
       winProbAfterWhite,
       ...(beliefEvalAfterWhiteCp !== undefined ? { beliefEvalAfterWhiteCp } : {}),
       bestMoveUci: preSearch.bestMoveUci,
+      ...(bestMoveSan !== undefined ? { bestMoveSan } : {}),
       winProbLoss,
       classification,
       depth: preSearch.depth,
-      revealedOnThisMove: rec.revealedPieceId !== undefined,
-    });
+      revealedOnThisMove:
+        rec.revealedPieceId !== undefined || revealMeta !== undefined,
+      ...(revealMeta?.pieceId !== undefined
+        ? { revealedPieceId: revealMeta.pieceId }
+        : rec.revealedPieceId !== undefined
+          ? { revealedPieceId: rec.revealedPieceId }
+          : {}),
+      ...(revealMeta?.reason !== undefined
+        ? { revealReason: revealMeta.reason }
+        : {}),
+    };
+
+    reviewed.push(reviewedMove);
 
     state = nextState;
+    options.onMove?.(reviewedMove, i + 1, history.length);
     options.onProgress?.(i + 1, history.length);
   }
 
   const baseReport: GameReviewReport = {
     rulesetId: ruleset.id === 'hidden-queen' ? 'hidden-queen' : 'standard',
+    engineVersion: ENGINE_VERSION,
     searchDepth: depth,
     startFen,
     moves: reviewed,
@@ -358,6 +410,14 @@ export function reviewHiddenQueenGame(
           finalState.publicVariantState.revealEvents,
           reviewed,
         );
+      },
+      getRevealInfo(nextState, ply) {
+        const ev = nextState.publicVariantState.revealEvents.find(
+          (e) => e.ply === ply,
+        );
+        return ev !== undefined
+          ? { pieceId: ev.pieceId, reason: ev.reason }
+          : undefined;
       },
     },
   );

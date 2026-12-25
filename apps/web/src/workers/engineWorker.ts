@@ -11,6 +11,7 @@ import {
   type HiddenQueenViewerSecret,
   type MoveRecord,
   type PlayerView,
+  type ReviewedMove,
 } from '@hidden-queen/engine';
 
 export type EngineWorkerRequest =
@@ -54,6 +55,16 @@ export type EngineWorkerResponse =
   | {
       readonly type: 'review-progress';
       readonly id: number;
+      readonly done: number;
+      readonly total: number;
+    }
+  | {
+      readonly type: 'review-move-batch';
+      readonly id: number;
+      readonly rulesetId: 'standard' | 'hidden-queen';
+      readonly searchDepth: number;
+      readonly startFen: string;
+      readonly moves: readonly ReviewedMove[];
       readonly done: number;
       readonly total: number;
     }
@@ -111,12 +122,35 @@ self.onmessage = (event: MessageEvent<EngineWorkerRequest>) => {
       }
 
       case 'review-game': {
+        const STREAM_BATCH_SIZE = 5;
+        let batch: ReviewedMove[] = [];
+        const flushBatch = (done: number, total: number) => {
+          if (batch.length === 0) return;
+          post({
+            type: 'review-move-batch',
+            id: req.id,
+            rulesetId: req.rulesetId,
+            searchDepth: req.depth,
+            startFen: req.startFen,
+            moves: batch,
+            done,
+            total,
+          });
+          batch = [];
+        };
+
         const report =
           req.rulesetId === 'hidden-queen' && req.setupConfig !== undefined
             ? reviewHiddenQueenGame(req.history, req.setupConfig, req.startFen, {
                 depth: req.depth,
                 timePerPlyMs: req.timePerPlyMs,
                 sampleCount: req.sampleCount,
+                onMove(move, done, total) {
+                  batch.push(move);
+                  if (batch.length >= STREAM_BATCH_SIZE || done === total) {
+                    flushBatch(done, total);
+                  }
+                },
                 onProgress(done, total) {
                   post({ type: 'review-progress', id: req.id, done, total });
                 },
@@ -124,10 +158,17 @@ self.onmessage = (event: MessageEvent<EngineWorkerRequest>) => {
             : reviewStandardGame(req.history, req.startFen, {
                 depth: req.depth,
                 timePerPlyMs: req.timePerPlyMs,
+                onMove(move, done, total) {
+                  batch.push(move);
+                  if (batch.length >= STREAM_BATCH_SIZE || done === total) {
+                    flushBatch(done, total);
+                  }
+                },
                 onProgress(done, total) {
                   post({ type: 'review-progress', id: req.id, done, total });
                 },
               });
+        flushBatch(req.history.length, req.history.length);
         post({ type: 'review-result', id: req.id, report });
         return;
       }

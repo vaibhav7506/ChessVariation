@@ -21,6 +21,14 @@ import {
 import { describeResult, describeRevealReason } from '../game/gameReducer.js';
 import { getLiveEvalAvailability } from '../game/liveEval.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
+import {
+  isPremoveAvailable,
+  isPromotionPremove,
+  isPseudoLegalPremove,
+  PREMOVE_CANCELLED_MESSAGE,
+  PREMOVE_SET_MESSAGE,
+  type Premove,
+} from '../game/premove.js';
 import { ChessPiece } from './PieceSprite.js';
 
 interface OnlineRoomViewProps {
@@ -46,6 +54,10 @@ export function OnlineRoomView({
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null);
   const [remindMe, setRemindMe] = useState(false);
   const [peeking, setPeeking] = useState(false);
+  const [premove, setPremove] = useState<Premove | null>(null);
+  const [premoveNotice, setPremoveNotice] = useState<string | null>(null);
+  const [premoveAnnouncement, setPremoveAnnouncement] = useState('');
+  const awaitingPremoveRef = useRef(false);
 
   const clientRef = useRef<OnlineRoomClient | null>(null);
 
@@ -62,12 +74,28 @@ export function OnlineRoomView({
         setRoom(payload);
         setSelectedSq(null);
         setPendingPromo(null);
+        if (payload.phase !== 'playing') {
+          setPremove(null);
+          setPremoveNotice(null);
+          awaitingPremoveRef.current = false;
+        }
       },
       onError(message) {
+        if (awaitingPremoveRef.current) {
+          awaitingPremoveRef.current = false;
+          setPremove(null);
+          setPremoveNotice(PREMOVE_CANCELLED_MESSAGE);
+          setPremoveAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+          return;
+        }
         setError(message);
       },
       onConnectionChange(status) {
         setConnStatus(status);
+        if (status === 'disconnected') {
+          setPremove(null);
+          awaitingPremoveRef.current = false;
+        }
       },
     });
     return clientRef.current;
@@ -218,6 +246,29 @@ export function OnlineRoomView({
       pendingPromo={pendingPromo}
       remindMe={remindMe}
       peeking={peeking}
+      premove={premove}
+      premoveNotice={premoveNotice}
+      premoveAnnouncement={premoveAnnouncement}
+      onSetPremove={(pm) => {
+        setPremove(pm);
+        setPremoveNotice(null);
+        setPremoveAnnouncement(PREMOVE_SET_MESSAGE);
+      }}
+      onCancelPremove={() => {
+        setPremove(null);
+        setPremoveAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+      }}
+      onSendPremove={(pm) => {
+        awaitingPremoveRef.current = true;
+        setPremove(null);
+        getClient().send({
+          type: 'make-move',
+          from: pm.from,
+          to: pm.to,
+          ...(pm.promotion !== undefined ? { promotion: pm.promotion } : {}),
+          premove: true,
+        });
+      }}
       onCopyLink={handleCopyLink}
       onSelectSq={setSelectedSq}
       onSelectSetupPiece={setSelectedSetupPiece}
@@ -228,9 +279,17 @@ export function OnlineRoomView({
       }}
       onSetPeeking={setPeeking}
       onSend={(msg) => {
+        if (msg.type === 'resign' || msg.type === 'accept-draw') {
+          setPremove(null);
+          setPremoveNotice(null);
+          awaitingPremoveRef.current = false;
+        }
         getClient().send(msg);
       }}
       onExit={() => {
+        setPremove(null);
+        setPremoveNotice(null);
+        awaitingPremoveRef.current = false;
         getClient().close();
         onExit();
       }}
@@ -248,6 +307,12 @@ interface ActiveOnlineRoomProps {
   readonly pendingPromo: { from: Square; to: Square } | null;
   readonly remindMe: boolean;
   readonly peeking: boolean;
+  readonly premove: Premove | null;
+  readonly premoveNotice: string | null;
+  readonly premoveAnnouncement: string;
+  readonly onSetPremove: (pm: Premove) => void;
+  readonly onCancelPremove: () => void;
+  readonly onSendPremove: (pm: Premove) => void;
   readonly onCopyLink: () => void;
   readonly onSelectSq: (sq: Square | null) => void;
   readonly onSelectSetupPiece: (id: PieceId | null) => void;
@@ -259,7 +324,7 @@ interface ActiveOnlineRoomProps {
 }
 
 function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
-  const { room, selectedSq, selectedSetupPiece, pendingPromo, remindMe, peeking } = props;
+  const { room, selectedSq, selectedSetupPiece, pendingPromo, remindMe, peeking, premove } = props;
   const flipped = room.yourColor === 'b';
   const myTurn = room.phase === 'playing' && room.view.turn === room.yourColor;
   const oppColor = room.yourColor === 'w' ? 'b' : 'w';
@@ -267,6 +332,61 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
   const revealEvents = room.view.publicVariantState?.revealEvents ?? [];
   const oppForfeitAt = room.forfeitDeadlineAt?.[oppColor] ?? null;
   const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
+  const [premovePick, setPremovePick] = useState<{ square: Square; ply: number } | null>(null);
+  const [premovePromo, setPremovePromo] = useState<{ from: Square; to: Square; ply: number } | null>(null);
+
+  const canPremove = isPremoveAvailable({
+    opponentType: 'human',
+    isOnline: true,
+    setupPhase: room.phase === 'playing' ? 'active' : room.phase,
+    reviewOpen: false,
+    isFinished: room.phase === 'finished' || room.view.status.status !== 'ongoing',
+    isViewingLive: true,
+    yourColor: room.yourColor,
+    turn: room.view.turn,
+  });
+  const activePremoveOrigin =
+    canPremove && premovePick !== null && premovePick.ply === room.view.moveCount
+      ? premovePick.square
+      : null;
+  const activePremovePromo =
+    canPremove && premovePromo !== null && premovePromo.ply === room.view.moveCount
+      ? premovePromo
+      : null;
+
+  // Send queued online premove ~100ms after the opponent's move arrives.
+  useEffect(() => {
+    if (!myTurn || premove === null) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      props.onSendPremove(premove);
+    }, 100);
+    return () => {
+      window.clearTimeout(id);
+    };
+  }, [myTurn, premove, props, room.phase, room.view.moveCount]);
+
+  // Cancel queued online premove on Escape.
+  useEffect(() => {
+    if (!canPremove || (premove === null && premovePick === null && premovePromo === null)) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPremovePick(null);
+        setPremovePromo(null);
+        if (premove !== null) {
+          props.onCancelPremove();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [canPremove, premove, premovePick, premovePromo, props]);
 
   useEffect(() => {
     if (oppForfeitAt === null || room.connected[oppColor]) {
@@ -322,7 +442,46 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
       }
       return;
     }
-    if (!myTurn || pendingPromo !== null) return;
+    if (!myTurn || pendingPromo !== null) {
+      if (canPremove && activePremovePromo === null) {
+        const piece = room.view.board[sq];
+        if (activePremoveOrigin === null) {
+          if (piece?.color === room.yourColor) {
+            if (premove !== null && premove.from === sq) {
+              props.onCancelPremove();
+            } else {
+              setPremovePick({ square: sq, ply: room.view.moveCount });
+            }
+          } else if (premove !== null) {
+            props.onCancelPremove();
+          }
+          return;
+        }
+        if (activePremoveOrigin === sq) {
+          setPremovePick(null);
+          if (premove !== null && premove.from === sq) {
+            props.onCancelPremove();
+          }
+          return;
+        }
+        if (piece?.color === room.yourColor) {
+          setPremovePick({ square: sq, ply: room.view.moveCount });
+          return;
+        }
+        if (isPseudoLegalPremove(room.view, room.yourColor, activePremoveOrigin, sq)) {
+          setPremovePick(null);
+          if (isPromotionPremove(room.view, room.yourColor, activePremoveOrigin, sq)) {
+            setPremovePromo({ from: activePremoveOrigin, to: sq, ply: room.view.moveCount });
+          } else {
+            props.onSetPremove({ from: activePremoveOrigin, to: sq });
+          }
+        } else {
+          setPremovePick(null);
+          if (premove !== null) props.onCancelPremove();
+        }
+      }
+      return;
+    }
     if (selectedSq === null) {
       const piece = room.view.board[sq];
       if (piece?.color === room.yourColor) {
@@ -376,13 +535,31 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
 
           <div className="board-bezel">
             <div className="board-wrapper">
-              <div className="board-grid" role="grid" aria-label="Online chess board">
+              <div
+                className="board-grid"
+                role="grid"
+                aria-label="Online chess board"
+                onContextMenu={(e) => {
+                  if (canPremove && (premove !== null || activePremoveOrigin !== null)) {
+                    e.preventDefault();
+                    setPremovePick(null);
+                    setPremovePromo(null);
+                    props.onCancelPremove();
+                  }
+                }}
+              >
             {displaySquares.map((sq, idx) => {
               const piece = room.view.board[sq] ?? null;
               const isDark = !isLightSquare(sq);
               const isSel = isPicking
                 ? piece?.id === selectedSetupPiece
-                : selectedSq === sq;
+                : canPremove
+                  ? activePremoveOrigin === sq
+                  : selectedSq === sq;
+              const isPremoveSq =
+                canPremove &&
+                premove !== null &&
+                (premove.from === sq || premove.to === sq);
               const isPickable =
                 isPicking && piece?.color === room.yourColor && piece.role === 'p';
               const isPeek = peekPieceId !== null && piece?.id === peekPieceId;
@@ -392,6 +569,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               const col = idx % 8;
               const classes = ['square'];
               if (isDark) classes.push('square--dark');
+              if (isPremoveSq) classes.push('square--premove');
               if (isSel) classes.push('square--selected');
               if (isPickable) classes.push('square--pickable');
               if (isPeek) classes.push('square--peek');
@@ -427,6 +605,65 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               );
             })}
           </div>
+
+          {canPremove && premove !== null && (
+            <svg className="board-arrow-layer" viewBox="0 0 8 8" aria-hidden="true">
+              <defs>
+                <marker id="hq-online-pm-head" markerWidth="3" markerHeight="3" refX="2.1" refY="1.5" orient="auto">
+                  <polygon points="0 0, 3 1.5, 0 3" fill="#3b5998" />
+                </marker>
+              </defs>
+              <line
+                x1={(flipped ? 7 - fileOf(premove.from) : fileOf(premove.from)) + 0.5}
+                y1={(flipped ? rankOf(premove.from) : 7 - rankOf(premove.from)) + 0.5}
+                x2={(flipped ? 7 - fileOf(premove.to) : fileOf(premove.to)) + 0.5}
+                y2={(flipped ? rankOf(premove.to) : 7 - rankOf(premove.to)) + 0.5}
+                data-arrow-kind="premove"
+                stroke="#3b5998"
+                strokeOpacity="0.82"
+                strokeWidth="0.14"
+                strokeLinecap="round"
+                markerEnd="url(#hq-online-pm-head)"
+              />
+            </svg>
+          )}
+
+          {activePremovePromo !== null && (
+            <div className="promotion-backdrop">
+              <div className="promotion-dialog" role="dialog" aria-modal="true" aria-label="Choose premove promotion piece">
+                <p className="promotion-title">Premove promotion</p>
+                <div className="promotion-choices">
+                  {(['q', 'r', 'b', 'n'] as PromotionRole[]).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      className="promotion-btn"
+                      onClick={() => {
+                        props.onSetPremove({
+                          from: activePremovePromo.from,
+                          to: activePremovePromo.to,
+                          promotion: role,
+                        });
+                        setPremovePromo(null);
+                      }}
+                    >
+                      <ChessPiece color={room.yourColor} role={role} />
+                      <span className="promotion-label">{ROLE_NAME[role]}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setPremovePromo(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {pendingPromo !== null && (
             <div className="promotion-backdrop">
@@ -508,6 +745,14 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               {props.error}
             </p>
           )}
+          {props.premoveNotice !== null && (
+            <p className="premove-notice" role="status" aria-live="polite">
+              {props.premoveNotice}
+            </p>
+          )}
+          <div className="sr-only" aria-live="polite" aria-atomic="true">
+            {props.premoveAnnouncement}
+          </div>
           <p className="help-text eval-unavailable-note">
             {getLiveEvalAvailability({
               mode: room.rulesetId,

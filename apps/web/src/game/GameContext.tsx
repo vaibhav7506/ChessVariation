@@ -3,7 +3,12 @@ import {
   hiddenQueenRuleset,
   oppositeColor,
   project,
+  standardRuleset,
   START_FEN,
+  tryApplyMove,
+  type PromotionRole,
+  type ReviewedMove,
+  type Square,
 } from '@hidden-queen/engine';
 import {
   createContext,
@@ -37,6 +42,18 @@ import {
   type LiveEvalState,
 } from './liveEval.js';
 import {
+  buildReviewCacheKey,
+  loadCachedReview,
+  saveCachedReview,
+} from './reviewCache.js';
+import {
+  applySandboxMove,
+  createSandboxSession,
+  toSandboxPublicView,
+  type SandboxPublicView,
+  type SandboxSession,
+} from './sandbox.js';
+import {
   loadMutedPreference,
   playChessSound,
   saveMutedPreference,
@@ -54,6 +71,10 @@ interface GameContextValue {
   readonly toggleShowEval: () => void;
   readonly liveEvalAvailability: LiveEvalAvailability;
   readonly liveEval: LiveEvalState | null;
+  readonly sandbox: SandboxPublicView | null;
+  readonly startSandbox: (move: ReviewedMove) => void;
+  readonly playSandboxMove: (from: Square, to: Square, promotion?: PromotionRole) => void;
+  readonly resetSandbox: () => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -84,6 +105,15 @@ export function GameProvider({
   const [liveEvalRecord, setLiveEvalRecord] = useState<
     (LiveEvalState & { readonly sessionKey: string }) | null
   >(null);
+  const [sandboxSession, setSandboxSession] = useState<SandboxSession | null>(null);
+  const [sandboxError, setSandboxError] = useState<string | null>(null);
+  const [sandboxEval, setSandboxEval] = useState<{
+    readonly fen: string;
+    readonly evalCpWhite: number | null;
+    readonly evalDepth: number | null;
+    readonly bestReplySan: string | null;
+    readonly pending: boolean;
+  } | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -174,9 +204,32 @@ export function GameProvider({
       return;
     }
     let cancelled = false;
+    let minDelayDone = false;
+    let pendingReply: { bestMoveUci: string | null } | null = null;
+    const MIN_BOT_DELAY_MS = 400;
     const current = stateRef.current;
     const client = getClient();
     dispatch({ type: 'set-bot-thinking', thinking: true });
+
+    const flushReply = () => {
+      if (cancelled || !minDelayDone || pendingReply === null) return;
+      const reply = pendingReply;
+      pendingReply = null;
+      if (reply.bestMoveUci !== null) {
+        dispatch({
+          type: 'apply-bot-move',
+          uci: reply.bestMoveUci,
+          now: Date.now(),
+        });
+      } else {
+        dispatch({ type: 'set-bot-thinking', thinking: false });
+      }
+    };
+
+    const delayTimer = window.setTimeout(() => {
+      minDelayDone = true;
+      flushReply();
+    }, MIN_BOT_DELAY_MS);
 
     const promise =
       current.activeState.kind === 'hidden-queen'
@@ -195,15 +248,8 @@ export function GameProvider({
     promise
       .then((res) => {
         if (cancelled) return;
-        if (res.bestMoveUci !== null) {
-          dispatch({
-            type: 'apply-bot-move',
-            uci: res.bestMoveUci,
-            now: Date.now(),
-          });
-        } else {
-          dispatch({ type: 'set-bot-thinking', thinking: false });
-        }
+        pendingReply = { bestMoveUci: res.bestMoveUci };
+        flushReply();
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -214,6 +260,7 @@ export function GameProvider({
 
     return () => {
       cancelled = true;
+      window.clearTimeout(delayTimer);
       client.cancel();
     };
   }, [
@@ -231,10 +278,9 @@ export function GameProvider({
     if (base.history.length === 0) {
       return;
     }
-    const client = getClient();
-    dispatch({ type: 'review-started', total: base.history.length, openPanel });
 
     const isHQ = current.activeState.kind === 'hidden-queen';
+    const depth = isHQ ? 2 : current.knowYourElo ? 6 : 4;
     const setupConfig =
       isHQ &&
       current.whiteSecretPick !== null &&
@@ -245,23 +291,59 @@ export function GameProvider({
           }
         : undefined;
 
+    const rulesetId: 'standard' | 'hidden-queen' = isHQ
+      ? 'hidden-queen'
+      : 'standard';
+
+    const cacheKey = buildReviewCacheKey({
+      rulesetId,
+      startFen: START_FEN,
+      history: base.history,
+      ...(setupConfig !== undefined ? { setupConfig } : {}),
+      depth,
+    });
+
+    const cached = loadCachedReview(cacheKey, base.history.length);
+    if (cached !== null) {
+      dispatch({ type: 'review-started', total: base.history.length, openPanel });
+      dispatch({ type: 'review-completed', report: cached, cacheHit: true });
+      return;
+    }
+
+    const client = getClient();
+    const expectedPlies = base.history.length;
+    dispatch({ type: 'review-started', total: expectedPlies, openPanel });
+
     client
       .reviewGame(
         {
-          rulesetId: isHQ ? 'hidden-queen' : 'standard',
+          rulesetId,
           history: base.history,
           startFen: START_FEN,
           ...(setupConfig !== undefined ? { setupConfig } : {}),
-          depth: isHQ ? 2 : current.knowYourElo ? 6 : 4,
+          depth,
           timePerPlyMs: current.knowYourElo ? 400 : 350,
           sampleCount: 3,
         },
-        (done, total) => {
-          dispatch({ type: 'review-progress', done, total });
+        {
+          onProgress(done, total) {
+            dispatch({ type: 'review-progress', done, total });
+          },
+          onMoveBatch(batch) {
+            dispatch({
+              type: 'review-move-batch',
+              moves: batch.moves,
+              done: batch.done,
+              total: batch.total,
+            });
+          },
         },
       )
       .then((report) => {
-        dispatch({ type: 'review-completed', report });
+        if (report.moves.length === expectedPlies) {
+          saveCachedReview(cacheKey, report, expectedPlies);
+        }
+        dispatch({ type: 'review-completed', report, cacheHit: false });
       })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : 'Review failed';
@@ -277,8 +359,198 @@ export function GameProvider({
 
   const snapshot = useMemo(() => toPublicSnapshot(state), [state]);
 
+  // Auto-execute queued vs-bot premove ~100ms after bot reply arrives so the
+  // bot's move animation stays visible.
+  const shouldExecutePremove =
+    state.screen === 'playing' &&
+    state.setupPhase === 'active' &&
+    state.opponentType === 'bot' &&
+    state.premove !== null &&
+    state.timeoutWinner === null &&
+    baseState.status.status === 'ongoing' &&
+    baseState.turn === state.humanColor &&
+    !state.review.open;
+
+  useEffect(() => {
+    if (!shouldExecutePremove) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      dispatch({ type: 'execute-premove', now: Date.now() });
+    }, 100);
+    return () => {
+      window.clearTimeout(id);
+    };
+  }, [shouldExecutePremove, baseState.history.length]);
+
   const isFinished =
     state.timeoutWinner !== null || baseState.status.status !== 'ongoing';
+
+  // Sandbox ("Try the best move") — strictly post-game inside review.
+  const activeSandbox =
+    state.review.open && isFinished ? sandboxSession : null;
+
+  const startSandbox = useCallback(
+    (targetMove: ReviewedMove) => {
+      const current = stateRef.current;
+      const base = getBaseState(current.activeState);
+      const finished =
+        current.timeoutWinner !== null || base.status.status !== 'ongoing';
+      const session = createSandboxSession({
+        isGameFinished: finished,
+        isReviewOpen: current.review.open,
+        rulesetId: current.review.report?.rulesetId ?? current.mode,
+        targetMove,
+        history: base.history,
+        ...(current.review.report?.secretNotes !== undefined
+          ? { secretNotes: current.review.report.secretNotes }
+          : {}),
+      });
+      if (session !== null) {
+        setSandboxError(null);
+        setSandboxEval(null);
+        setSandboxSession(session);
+      }
+    },
+    [],
+  );
+
+  const playSandboxMove = useCallback(
+    (from: Square, to: Square, promotion?: PromotionRole) => {
+      setSandboxSession((prev) => {
+        if (prev === null) return null;
+        const result = applySandboxMove(
+          prev,
+          promotion !== undefined ? { from, to, promotion } : { from, to },
+        );
+        if (!result.ok) {
+          setSandboxError(result.message);
+          return result.session ?? prev;
+        }
+        setSandboxError(null);
+        return result.session;
+      });
+    },
+    [],
+  );
+
+  const resetSandbox = useCallback(() => {
+    setSandboxSession(null);
+    setSandboxError(null);
+    setSandboxEval(null);
+  }, []);
+
+  // Analyze the current sandbox position using the dedicated eval worker.
+  useEffect(() => {
+    if (activeSandbox === null) {
+      return;
+    }
+    const evalClient = getEvalClient();
+    const base =
+      activeSandbox.active.kind === 'standard'
+        ? activeSandbox.active.state
+        : activeSandbox.active.state;
+    if (base.status.status !== 'ongoing') {
+      return;
+    }
+    const fen = formatFen(base);
+    const mobile = isMobileViewport();
+    const profile = getLiveEvalProfile(activeSandbox.rulesetId, mobile);
+
+    const resolveReplySan = (bestMoveUci: string | null | undefined): string | null => {
+      if (bestMoveUci === null || bestMoveUci === undefined || bestMoveUci.length < 4) {
+        return null;
+      }
+      const from = bestMoveUci.slice(0, 2);
+      const to = bestMoveUci.slice(2, 4);
+      const promo = bestMoveUci[4];
+      const fIdx = from.charCodeAt(0) - 97 + (Number(from[1]) - 1) * 8;
+      const tIdx = to.charCodeAt(0) - 97 + (Number(to[1]) - 1) * 8;
+      const promoRole: PromotionRole | undefined =
+        promo === 'q' || promo === 'r' || promo === 'b' || promo === 'n'
+          ? promo
+          : undefined;
+      const moveInput =
+        promoRole !== undefined
+          ? { from: fIdx, to: tIdx, promotion: promoRole }
+          : { from: fIdx, to: tIdx };
+      const applied =
+        activeSandbox.active.kind === 'standard'
+          ? tryApplyMove(activeSandbox.active.state, moveInput, standardRuleset)
+          : tryApplyMove(activeSandbox.active.state, moveInput, hiddenQueenRuleset);
+      return applied.ok
+        ? (applied.state.history[applied.state.history.length - 1]?.san ?? bestMoveUci)
+        : bestMoveUci;
+    };
+
+    const timer = window.setTimeout(() => {
+      const callbacks = {
+        onUpdate(update: {
+          readonly scoreCpWhite: number;
+          readonly depth: number;
+          readonly bestMoveUci?: string | null;
+          readonly done: boolean;
+        }) {
+          if (update.depth < profile.minDepth) return;
+          setSandboxEval({
+            fen,
+            evalCpWhite: update.scoreCpWhite,
+            evalDepth: update.depth,
+            bestReplySan: resolveReplySan(update.bestMoveUci),
+            pending: !update.done,
+          });
+        },
+      };
+
+      if (activeSandbox.rulesetId === 'hidden-queen' && activeSandbox.setupConfig !== undefined) {
+        evalClient.analyzeSandboxHq(
+          {
+            fen,
+            setupConfig: activeSandbox.setupConfig,
+            minDepth: Math.min(2, profile.minDepth),
+            maxDepth: Math.max(2, Math.min(4, profile.maxDepth)),
+            timeLimitMs: profile.timeLimitMs,
+          },
+          callbacks,
+        );
+      } else {
+        evalClient.analyzeStandard(
+          {
+            fen,
+            minDepth: profile.minDepth,
+            maxDepth: profile.maxDepth,
+            timeLimitMs: profile.timeLimitMs,
+          },
+          callbacks,
+        );
+      }
+    }, 100);
+
+    return () => {
+      window.clearTimeout(timer);
+      evalClient.cancel();
+    };
+  }, [activeSandbox, getEvalClient]);
+
+  const sandbox = useMemo<SandboxPublicView | null>(() => {
+    if (activeSandbox === null) return null;
+    const base =
+      activeSandbox.active.kind === 'standard'
+        ? activeSandbox.active.state
+        : activeSandbox.active.state;
+    const curFen = formatFen(base);
+    const sameFen = sandboxEval !== null && sandboxEval.fen === curFen;
+    return toSandboxPublicView(
+      activeSandbox,
+      {
+        evalCpWhite: sameFen ? sandboxEval.evalCpWhite : (sandboxEval?.evalCpWhite ?? null),
+        evalDepth: sameFen ? sandboxEval.evalDepth : (sandboxEval?.evalDepth ?? null),
+        bestReplySan: sameFen ? sandboxEval.bestReplySan : null,
+        pending: base.status.status === 'ongoing' && (!sameFen || sandboxEval.pending),
+      },
+      sandboxError,
+    );
+  }, [activeSandbox, sandboxError, sandboxEval]);
 
   const liveEvalAvailability = useMemo(
     () =>
@@ -475,6 +747,10 @@ export function GameProvider({
       toggleShowEval,
       liveEvalAvailability,
       liveEval,
+      sandbox,
+      startSandbox,
+      playSandboxMove,
+      resetSandbox,
     }),
     [
       snapshot,
@@ -486,6 +762,10 @@ export function GameProvider({
       toggleShowEval,
       liveEvalAvailability,
       liveEval,
+      sandbox,
+      startSandbox,
+      playSandboxMove,
+      resetSandbox,
     ],
   );
 

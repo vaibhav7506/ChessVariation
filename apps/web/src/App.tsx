@@ -103,7 +103,7 @@ function MatchConsoleHeader() {
 }
 
 function GameWorkspace() {
-  const { snapshot, showEval, liveEval, liveEvalAvailability } = useGame();
+  const { snapshot, showEval, liveEval, liveEvalAvailability, sandbox } = useGame();
   const isPickingBlack = snapshot.setupPhase === 'pick-black';
   const effectiveFlipped =
     isPickingBlack
@@ -121,10 +121,20 @@ function GameWorkspace() {
       return null;
     }
 
-    if (review.open && review.report !== null && review.selectedPly !== null) {
-      const move = review.report.moves.find((m) => m.ply === review.selectedPly);
+    if (sandbox !== null && sandbox.evalCpWhite !== null) {
+      return {
+        whiteWinProb: cpToWhiteWinProb01(sandbox.evalCpWhite),
+        label: formatEvalLabel(sandbox.evalCpWhite),
+        ...(sandbox.evalDepth !== null ? { depth: sandbox.evalDepth } : {}),
+        pending: sandbox.pending,
+      };
+    }
+
+    if (review.open && review.selectedPly !== null) {
+      const moves = review.report?.moves ?? review.streamedMoves;
+      const move = moves.find((m) => m.ply === review.selectedPly);
       if (move !== undefined) {
-        const isHQ = review.report.rulesetId === 'hidden-queen';
+        const isHQ = (review.report?.rulesetId ?? snapshot.mode) === 'hidden-queen';
         const truthProb = move.winProbAfterWhite / 100;
         const truthLabel = formatEvalLabel(move.evalAfterWhiteCp);
         if (isHQ && move.beliefEvalAfterWhiteCp !== undefined) {
@@ -161,7 +171,7 @@ function GameWorkspace() {
     }
 
     return null;
-  }, [liveEval, liveEvalAvailability.available, showEval, snapshot]);
+  }, [liveEval, liveEvalAvailability.available, sandbox, showEval, snapshot]);
 
   return (
     <main className="game-layout">
@@ -195,6 +205,11 @@ function GameWorkspace() {
               : `${reveal.color === 'w' ? 'White' : 'Black'}'s Secret Queen revealed on `}
             <span className="mono">{squareToAlgebraic(reveal.square)}</span>
             {reveal.reason === 'king-safety' ? '. Choose another move.' : ''}
+          </div>
+        )}
+        {snapshot.premoveNotice !== null && (
+          <div className="premove-notice" role="status" aria-live="polite">
+            {snapshot.premoveNotice}
           </div>
         )}
         {snapshot.botError !== null && (
@@ -232,6 +247,7 @@ function AppContent() {
   });
 
   const isInGame = onlineState !== null || snapshot.screen === 'playing';
+  const isReviewOpen = onlineState === null && snapshot.review.open;
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -248,7 +264,9 @@ function AppContent() {
   }, [theme, highContrast]);
 
   return (
-    <div className={`app-shell${isInGame ? ' app-shell--game' : ''}`}>
+    <div
+      className={`app-shell${isInGame ? ' app-shell--game' : ''}${isReviewOpen ? ' app-shell--review' : ''}`}
+    >
       <PieceSprite />
       <LiveAnnouncer />
       <header className="app-header">

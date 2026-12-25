@@ -232,15 +232,18 @@ describe('vs Bot and Post-Game Review UI', () => {
       expect(screen.getByRole('heading', { name: 'Game Review' })).toBeInTheDocument();
     });
     expect(screen.getAllByText(/depth 2/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Shallow search can miss long-range tactics/i)).toBeInTheDocument();
+    expect(screen.getByText(/Shallow search can miss deep tactics/i)).toBeInTheDocument();
     expect(document.querySelector('.board-arrow-layer line')).not.toBeNull();
     expect(screen.getByText('91.0%')).toBeInTheDocument();
     expect(screen.getByText('74.5%')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Truth' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Belief' })).toBeInTheDocument();
-    expect(screen.getByText(/Player belief/)).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Move classification counts' })).toBeInTheDocument();
     expect(screen.getByText(/Secret Pawn Choice/i)).toBeInTheDocument();
     expect(screen.getByText(/Reveal Timing/i)).toBeInTheDocument();
+
+    // Summary screen appears first; click "Start review" to inspect moves table.
+    await user.click(screen.getByRole('button', { name: 'Start review' }));
+    expect(screen.getByRole('columnheader', { name: 'Truth' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Belief' })).toBeInTheDocument();
   });
 
   it('auto-estimates Elo after a Know your Elo game ends without forcing the review table open', async () => {
@@ -296,13 +299,20 @@ describe('vs Bot and Post-Game Review UI', () => {
     // Play Scholar's mate as White? Even faster: play 1 move and resign (too short -> shows min moves guard? No, verify Elo card flashes with sampleMoves!).
     const input = screen.getByLabelText('Enter move in standard algebraic notation');
     const play = screen.getByRole('button', { name: 'Play' });
-    for (const san of ['e4', 'Qh5', 'Bc4', 'Qxf7#']) {
+    const expectedBotSquares = ['e5', 'c6', 'f6'];
+    const moves = ['e4', 'Qh5', 'Bc4', 'Qxf7#'];
+    for (let i = 0; i < moves.length; i++) {
+      const san = moves[i] ?? '';
       await user.type(input, san);
       await user.click(play);
-      if (san !== 'Qxf7#') {
-        await waitFor(() => {
-          expect(input).not.toBeDisabled();
-        });
+      const sq = expectedBotSquares[i];
+      if (sq !== undefined) {
+        await waitFor(
+          () => {
+            expect(document.querySelector(`[data-square="${sq}"]`)?.getAttribute('aria-label')).toContain('Black');
+          },
+          { timeout: 2500 },
+        );
       }
     }
 
@@ -356,19 +366,36 @@ describe('vs Bot and Post-Game Review UI', () => {
     const input = screen.getByLabelText('Enter move in standard algebraic notation');
     const play = screen.getByRole('button', { name: 'Play' });
 
-    for (const san of ['e4', 'd3', 'Bg5', 'Bf6']) {
+    const humanMoves = ['e4', 'd3', 'Bg5', 'Bf6'];
+    const botReplySquares = ['a6', 'b6', 'c6'];
+    for (let i = 0; i < humanMoves.length; i++) {
+      const san = humanMoves[i] ?? '';
       await user.type(input, san);
       await user.click(play);
-      await waitFor(() => {
-        expect(input).not.toBeDisabled();
-      });
+      const sq = botReplySquares[i];
+      if (sq !== undefined) {
+        await waitFor(
+          () => {
+            expect(document.querySelector(`[data-square="${sq}"]`)?.getAttribute('aria-label')).toContain('Black Pawn');
+          },
+          { timeout: 2500 },
+        );
+      }
     }
 
     // Call 1..3: a6, b6, c6. Call 4: exf6 (REJECTED -> reveals White Queen!). Call 5: gxf6 (AUTO-RETRIED!).
-    await waitFor(() => {
-      expect(searchHQ).toHaveBeenCalledTimes(5);
-    });
-    expect(document.querySelector('[data-square="f6"]')?.getAttribute('aria-label')).toContain('Black Pawn');
+    await waitFor(
+      () => {
+        expect(searchHQ).toHaveBeenCalledTimes(5);
+      },
+      { timeout: 3000 },
+    );
+    await waitFor(
+      () => {
+        expect(document.querySelector('[data-square="f6"]')?.getAttribute('aria-label')).toContain('Black Pawn');
+      },
+      { timeout: 2500 },
+    );
     expect(document.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toContain('White Queen');
   });
 });

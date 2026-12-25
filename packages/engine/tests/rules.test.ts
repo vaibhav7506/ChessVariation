@@ -175,6 +175,20 @@ describe('standard chess rules', () => {
     expect(afterPromo.board[algebraicToSquare('a8')]?.role).toBe('q');
   });
 
+  it('rejects Qh5 when the f3 knight blocks d1-h5 (audit note regression check)', () => {
+    let s = createGame(standardRuleset);
+    for (const san of ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6']) {
+      s = applySanMove(s, san, standardRuleset);
+    }
+    expect(() => applySanMove(s, 'Qh5', standardRuleset)).toThrow(/Qh5/);
+
+    // Without Nf3, Qh5 is legal along d1-h5.
+    let open = createGame(standardRuleset);
+    open = applySanMove(open, 'e4', standardRuleset);
+    open = applySanMove(open, 'e5', standardRuleset);
+    expect(() => applySanMove(open, 'Qh5', standardRuleset)).not.toThrow();
+  });
+
   it('supports resign and draw by agreement', () => {
     const start = createGame(standardRuleset);
     expect(resign(start, 'w').status).toEqual({ status: 'resigned', winner: 'b' });

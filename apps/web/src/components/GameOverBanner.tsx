@@ -37,7 +37,7 @@ export function GameOverBanner() {
     view.status,
   ]);
 
-  if (!isFinished) {
+  if (!isFinished || review.open) {
     return null;
   }
 

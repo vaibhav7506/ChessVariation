@@ -116,6 +116,14 @@ Both run off the main thread in `apps/web/src/workers/engineWorker.ts` (`~29 kB`
   - **Dedicated worker & throttling**: runs in `apps/web/src/workers/evalWorker.ts` (separate from the bot/review worker `engineWorker.ts`), cancels stale searches on every move, holds the prior value until `minDepth` completes (no flicker), and uses lower depth/time/longer debounce on mobile (`<768px`).
 - **Honest accuracy caveat**: values are **approximate** and depend on the custom TypeScript engine's shallow in-browser search depth (`depth 2–6` live depending on mode/device; `depth 2–4` or `6` in review) — not Stockfish/NNUE strength. Treat evaluations as rough directional feedback rather than exact tactical verdicts.
 
+## Premoves & Hidden Queen Leak Tradeoff
+
+Premoves (single queued move while waiting) are available in **vs Bot** and **online rooms** (disabled in pass-and-play, during review, and after game end). Premove validation uses `PlayerView` only (`apps/web/src/game/premove.ts`) and stores only `{ from, to, promotion? }` (never `PieceId` or secrets).
+
+- **Generic silent cancel**: if a queued premove becomes illegal (blocked, captured, or self-check against an opponent's hidden queen), it is cancelled with the exact same generic `"Premove cancelled"` message, styling, and timing — and it **never** triggers the Hidden Queen reject+reveal rule.
+- **Hardened online flag**: the client sends `premove: true` on `make-move`; `apps/server` honors it **at most once per turn per seat**, and only when the move fails solely due to `hidden-queen-check`. A second rejected attempt with `premove: true` in the same turn falls back to normal reject+reveal. Other illegal moves return `ILLEGAL_MOVE` as usual.
+- **Remaining one-bit leak (documented honestly)**: even without revealing the secret pawn, a player who notices that a publicly legal premove (e.g., castling or unblocking a file) was silently cancelled learns **one bit of information** — an unrevealed enemy queen is attacking that line, narrowing the candidate pawns. This is inherent to supporting silent-cancel premoves in Hidden Queen.
+
 ### Bot Elo Benchmarks (vs. Stockfish 19 — External CLI Only)
 
 Measured locally against **Stockfish 19** (109 MiB NNUE, 1 thread, 32 MB hash) strictly as an **external** CLI opponent (Stockfish is **not** bundled or added as a dependency — see licensing below). Matches use **25 balanced opening positions**, alternating White and Black.
@@ -198,6 +206,8 @@ npm run lint
 npm run test
 npm run build
 ```
+
+> **Note on Playwright E2E specs (`e2e/*.spec.ts`):** `e2e/mobile-scroll.spec.ts` and `e2e/review-mobile-layout.spec.ts` are currently **manual/local checks** (not yet run in CI because `ubuntu-latest` does not install Playwright Chromium and `playwright.config.ts` points to a local Windows Chrome path). Run them locally with `npx playwright test` after pointing `executablePath` at your installed Chromium/Edge/Chrome binary.
 
 ## Deployment
 

@@ -63,6 +63,8 @@ export interface RoomRecord {
   secretConfig: HiddenQueenSetupConfig | null;
   active: RoomFullState;
   drawOfferFrom: Color | null;
+  /** Tracks whether each seat already used its one silent hidden-queen premove reject this turn. */
+  silentPremoveRejectUsed: { w: boolean; b: boolean };
   createdAt: number;
   updatedAt: number;
 }
@@ -275,6 +277,7 @@ export class RoomManager {
       secretConfig: null,
       active: { kind: 'standard', state: baseStd },
       drawOfferFrom: null,
+      silentPremoveRejectUsed: { w: false, b: false },
       createdAt: now,
       updatedAt: now,
     };
@@ -465,7 +468,12 @@ export class RoomManager {
 
   public makeMove(
     connectionId: string,
-    input: { from: number; to: number; promotion?: PromotionRole },
+    input: {
+      from: number;
+      to: number;
+      promotion?: PromotionRole;
+      premove?: boolean;
+    },
     now = Date.now(),
   ): RoomMutationResult {
     const ctx = this.requireMembership(connectionId);
@@ -496,6 +504,27 @@ export class RoomManager {
       const res = tryApplyMove(room.active.state, moveInput, hiddenQueenRuleset);
       if (!res.ok) {
         if (res.reason === 'hidden-queen-check') {
+          // Hardened premove flag: suppress the reveal AT MOST ONCE per turn per seat
+          // when the move is illegal solely because of a hidden queen.
+          if (input.premove === true && !room.silentPremoveRejectUsed[color]) {
+            room.silentPremoveRejectUsed[color] = true;
+            room.updatedAt = now;
+            return {
+              ok: false,
+              roomCode: room.code,
+              envelopes: [
+                {
+                  connectionId,
+                  message: {
+                    type: 'error',
+                    code: 'PREMOVE_CANCELLED',
+                    message: 'Premove cancelled',
+                  },
+                },
+              ],
+            };
+          }
+
           // Publicly reveal the enemy secret pawn on the room state, keep the
           // same player's turn, broadcast the reveal to BOTH seats, and tell
           // the mover to choose another move.
@@ -522,6 +551,8 @@ export class RoomManager {
       room.active = { kind: 'hidden-queen', state: res.state };
     }
 
+    // Legal move advanced the turn — reset silent premove reject counters for the new turn.
+    room.silentPremoveRejectUsed = { w: false, b: false };
     room.drawOfferFrom = null;
     if (baseOf(room.active).status.status !== 'ongoing') {
       room.phase = 'finished';

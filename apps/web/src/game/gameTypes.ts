@@ -6,8 +6,10 @@ import type {
   Move,
   PlayerView,
   RevealEvent,
+  ReviewedMove,
   Square,
 } from '@hidden-queen/engine';
+import type { Premove } from './premove.js';
 
 export type ScreenMode = 'mode-select' | 'playing';
 
@@ -65,13 +67,19 @@ export interface PendingPromotion {
   readonly to: Square;
 }
 
+export type ReviewViewMode = 'summary' | 'steps';
+
 export interface ReviewUiState {
   readonly open: boolean;
   readonly status: 'idle' | 'running' | 'done' | 'error';
+  readonly viewMode: ReviewViewMode;
   readonly progress: { readonly done: number; readonly total: number } | null;
+  readonly streamedMoves: readonly ReviewedMove[];
   readonly report: GameReviewReport | null;
+  readonly cacheHit: boolean;
   readonly error: string | null;
   readonly selectedPly: number | null;
+  readonly showBestMove: boolean;
 }
 
 export interface PublicGameSnapshot {
@@ -97,6 +105,8 @@ export interface PublicGameSnapshot {
   readonly selectedSquare: Square | null;
   readonly focusedSquare: Square;
   readonly pendingPromotion: PendingPromotion | null;
+  readonly premove: Premove | null;
+  readonly premoveNotice: string | null;
   readonly drawOfferFrom: Color | null;
   readonly confirmingResign: boolean;
   readonly flipped: boolean;

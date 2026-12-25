@@ -6,7 +6,7 @@ import { describeRevealReason } from '../game/gameReducer.js';
 export function MoveList() {
   const { snapshot } = useGame();
   const { history } = snapshot.view;
-  const { revealEvents } = snapshot;
+  const { revealEvents, review } = snapshot;
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -37,6 +37,11 @@ export function MoveList() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [sheetOpen]);
+
+  // During review, ReviewPanel hosts the single unified clickable move list.
+  if (review.open) {
+    return null;
+  }
 
   const revealsByPly = new Map<number, RevealEvent[]>();
   for (const ev of revealEvents) {

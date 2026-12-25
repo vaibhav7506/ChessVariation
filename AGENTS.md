@@ -86,6 +86,9 @@ Piece becomes a normal queen from then on, with an animation:
   `FullState`. Enforce this in types and in a test.
 - Engine is a pure TS package with no React/DOM dependency, so it runs in
   Web Workers and Node tests.
+- Bump `ENGINE_VERSION` in `packages/engine/src/search/review.ts` whenever
+  evaluation weights, search logic, or rules change so cached post-game reviews
+  invalidate automatically.
 - Stack: React + Vite + TypeScript, Vitest + React Testing Library.
   State management: minimal (React `useReducer` + Context; no external store unless later phases require it).
 

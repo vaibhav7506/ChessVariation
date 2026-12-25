@@ -59,7 +59,7 @@ export {
 } from './search/determinize.js';
 export type { DeterminizedResult, DeterminizeOptions } from './search/determinize.js';
 export { evaluateBoard, evaluateBoardWhite, MATERIAL_CP } from './search/eval.js';
-export { reviewHiddenQueenGame, reviewStandardGame } from './search/review.js';
+export { ENGINE_VERSION, reviewHiddenQueenGame, reviewStandardGame } from './search/review.js';
 export type {
   GameReviewReport,
   RevealTimingNote,

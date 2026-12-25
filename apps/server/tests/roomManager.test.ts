@@ -212,4 +212,72 @@ describe('RoomManager authoritative server', () => {
       ).toBe('q');
     }
   });
+
+  it('hardens premove flag: honored once per turn for hidden-queen-check, forged repeat reveals, other illegal moves unaffected', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('w', 'hidden-queen');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    manager.joinRoom('b', code);
+    manager.pickSecretPawn('w', asPieceId('w-p-e2'));
+    manager.pickSecretPawn('b', asPieceId('b-p-d7'));
+
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('e2'), to: algebraicToSquare('e4') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('b', { from: algebraicToSquare('e7'), to: algebraicToSquare('e5') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('d2'), to: algebraicToSquare('d4') }).ok,
+    ).toBe(true);
+
+    // 1. Non-hidden-queen illegal move WITH premove: true still returns ILLEGAL_MOVE (does not consume silent HQ reject!).
+    const regularIllegal = manager.makeMove('b', {
+      from: algebraicToSquare('a7'),
+      to: algebraicToSquare('a4'),
+      premove: true,
+    });
+    expect(regularIllegal.ok).toBe(false);
+    expect(regularIllegal.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'ILLEGAL_MOVE',
+    });
+
+    // 2. First hidden-queen-check WITH premove: true -> silently cancels, NO reveal, NO broadcast to opponent!
+    const firstSilent = manager.makeMove('b', {
+      from: algebraicToSquare('e5'),
+      to: algebraicToSquare('d4'),
+      premove: true,
+    });
+    expect(firstSilent.ok).toBe(false);
+    expect(firstSilent.envelopes).toHaveLength(1);
+    expect(firstSilent.envelopes[0]?.connectionId).toBe('b');
+    expect(firstSilent.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'PREMOVE_CANCELLED',
+      message: 'Premove cancelled',
+    });
+
+    // 3. Forged repeated premove: true in the SAME turn -> falls back to normal reject + public reveal!
+    const secondForged = manager.makeMove('b', {
+      from: algebraicToSquare('e5'),
+      to: algebraicToSquare('d4'),
+      premove: true,
+    });
+    expect(secondForged.ok).toBe(false);
+    const errEnv = secondForged.envelopes.find((e) => e.message.type === 'error');
+    expect(errEnv?.message).toMatchObject({
+      type: 'error',
+      code: 'HIDDEN_QUEEN_CHECK',
+    });
+    const bState = secondForged.envelopes.find(
+      (e) => e.connectionId === 'b' && e.message.type === 'room-state',
+    );
+    expect(bState?.message.type).toBe('room-state');
+    if (bState?.message.type === 'room-state') {
+      expect(bState.message.payload.view.publicVariantState?.revealed.w).toBe(true);
+      expect(bState.message.payload.view.board[algebraicToSquare('e4')]?.role).toBe('q');
+    }
+  });
 });
