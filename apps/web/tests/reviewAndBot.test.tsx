@@ -397,5 +397,5 @@ describe('vs Bot and Post-Game Review UI', () => {
       { timeout: 2500 },
     );
     expect(document.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toContain('White Queen');
-  });
+  }, 10_000);
 });

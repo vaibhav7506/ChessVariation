@@ -230,16 +230,18 @@ describe('"Try it" sandbox UI flow', () => {
     await user.click(screen.getByRole('button', { name: 'Try it' }));
     expect(screen.getByTestId('sandbox-card')).toBeInTheDocument();
 
-    // Play Nf3 on the sandbox board
+    // Play Nf3 on the sandbox board and wait for the post-Nf3 eval call.
     const g1 = document.querySelector<HTMLButtonElement>('[data-square="g1"]');
     const f3 = document.querySelector<HTMLButtonElement>('[data-square="f3"]');
     if (g1 !== null) await user.click(g1);
     if (f3 !== null) await user.click(f3);
     expect(screen.getByTestId('sandbox-card')).toHaveTextContent('Nf3');
-
+    const callsBeforeWait = (mockEval.analyzeStandard as ReturnType<typeof vi.fn>).mock.calls.length;
     await waitFor(
       () => {
-        expect(evalCb).not.toBeNull();
+        expect(
+          (mockEval.analyzeStandard as ReturnType<typeof vi.fn>).mock.calls.length,
+        ).toBeGreaterThan(callsBeforeWait);
       },
       { timeout: 1000 },
     );
