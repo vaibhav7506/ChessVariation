@@ -32,7 +32,11 @@ function formatEval(cp: number): string {
   return `${pawns >= 0 ? '+' : ''}${pawns.toFixed(1)}`;
 }
 
-export function ReviewPanel() {
+export function ReviewPanel({
+  onReplayReveal,
+}: {
+  readonly onReplayReveal?: () => void;
+} = {}) {
   const {
     snapshot,
     dispatch,
@@ -597,6 +601,18 @@ export function ReviewPanel() {
                     >
                       Try it
                     </button>
+                    {onReplayReveal !== undefined && selectedMove.revealedOnThisMove && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          stopAutoplay();
+                          onReplayReveal();
+                        }}
+                      >
+                        Replay reveal
+                      </button>
+                    )}
                   </div>
                 </div>
                 <p className="coach-line">{buildCoachLine(selectedMove)}</p>

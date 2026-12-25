@@ -1,5 +1,5 @@
 import { squareToAlgebraic, type Color, type PieceId } from '@hidden-queen/engine';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
 import { Clock } from './components/Clock.js';
@@ -22,11 +22,23 @@ import {
 } from './game/evalBar.js';
 import { GameProvider, useGame } from './game/GameContext.js';
 import {
+  BOARD_3D_THEMES,
+  loadBoard3DThemePreference,
+  loadBoardViewModePreference,
+  saveBoard3DThemePreference,
+  saveBoardViewModePreference,
+  type Board3DThemeId,
+  type BoardViewMode,
+} from './features/board3d/types.js';
+import { detectWebGL2Support } from './features/board3d/webglSupport.js';
+import {
   loadPieceSetPreference,
   PIECE_SETS,
   savePieceSetPreference,
   type PieceSetId,
 } from './game/pieceSet.js';
+
+const LazyBoard3D = lazy(() => import('./features/board3d/components/Board3D.js'));
 
 type ThemeId = 'linen-sage' | 'warm-walnut' | 'obsidian-slate';
 
@@ -123,7 +135,19 @@ function MatchConsoleHeader() {
   );
 }
 
-function GameWorkspace() {
+function GameWorkspace({
+  viewMode,
+  board3DTheme,
+  replayTrigger,
+  onFallbackTo2D,
+  onReplayReveal,
+}: {
+  readonly viewMode: BoardViewMode;
+  readonly board3DTheme: Board3DThemeId;
+  readonly replayTrigger: number;
+  readonly onFallbackTo2D: () => void;
+  readonly onReplayReveal: () => void;
+}) {
   const { snapshot, dispatch, showEval, liveEval, liveEvalAvailability, sandbox } = useGame();
   const isPickingBlack = snapshot.setupPhase === 'pick-black';
   const effectiveFlipped =
@@ -212,7 +236,18 @@ function GameWorkspace() {
             {...(evalBarData.pending !== undefined ? { pending: evalBarData.pending } : {})}
           />
         )}
-        <Board />
+        {viewMode === '2d' ? (
+          <Board />
+        ) : (
+          <Suspense fallback={<Board />}>
+            <LazyBoard3D
+              themeId={board3DTheme}
+              cameraMode={viewMode === '3d-top-down' ? 'top-down' : 'perspective'}
+              replayTrigger={replayTrigger}
+              onFallbackTo2D={onFallbackTo2D}
+            />
+          </Suspense>
+        )}
         <PlayerStrip color={bottomColor} />
       </div>
 
@@ -248,7 +283,9 @@ function GameWorkspace() {
           </div>
         )}
         <GameOverBanner />
-        <ReviewPanel />
+        <ReviewPanel
+          {...(viewMode !== '2d' ? { onReplayReveal } : {})}
+        />
         <MoveList />
         {snapshot.setupPhase === 'active' && !snapshot.review.open && <KeyboardMoveInput />}
         <GameControls />
@@ -259,6 +296,14 @@ function GameWorkspace() {
 
 function AppContent() {
   const { snapshot, muted, toggleMute } = useGame();
+  const [hasWebGL2] = useState(() => detectWebGL2Support());
+  const [viewMode, setViewMode] = useState<BoardViewMode>(() =>
+    loadBoardViewModePreference(detectWebGL2Support()),
+  );
+  const [board3DTheme, setBoard3DTheme] = useState<Board3DThemeId>(() =>
+    loadBoard3DThemePreference(),
+  );
+  const [replayTrigger, setReplayTrigger] = useState(0);
   const [theme, setTheme] = useState<ThemeId>(() => loadThemePreference());
   const [pieceSet, setPieceSet] = useState<PieceSetId>(() => loadPieceSetPreference());
   const [highContrast, setHighContrast] = useState(false);
@@ -299,6 +344,14 @@ function AppContent() {
     savePieceSetPreference(pieceSet);
   }, [pieceSet]);
 
+  useEffect(() => {
+    saveBoardViewModePreference(viewMode);
+  }, [viewMode]);
+
+  useEffect(() => {
+    saveBoard3DThemePreference(board3DTheme);
+  }, [board3DTheme]);
+
   return (
     <PieceSetProvider value={pieceSet}>
       <div
@@ -321,6 +374,49 @@ function AppContent() {
           </span>
         </div>
         <div className="header-actions">
+          <label htmlFor="view-mode-select" className="sr-only">
+            Board view
+          </label>
+          <select
+            id="view-mode-select"
+            className="theme-select view-mode-select"
+            aria-label="Board view"
+            value={viewMode}
+            onChange={(e) => {
+              const next = e.target.value as BoardViewMode;
+              if (!hasWebGL2 && next !== '2d') {
+                setViewMode('2d');
+                return;
+              }
+              setViewMode(next);
+            }}
+          >
+            <option value="3d-perspective" disabled={!hasWebGL2}>3D View</option>
+            <option value="3d-top-down" disabled={!hasWebGL2}>Top-Down 3D</option>
+            <option value="2d">2D Flat</option>
+          </select>
+          {viewMode !== '2d' && (
+            <>
+              <label htmlFor="board3d-theme-select" className="sr-only">
+                3D board theme
+              </label>
+              <select
+                id="board3d-theme-select"
+                className="theme-select board3d-theme-select"
+                aria-label="3D board theme"
+                value={board3DTheme}
+                onChange={(e) => {
+                  setBoard3DTheme(e.target.value as Board3DThemeId);
+                }}
+              >
+                {BOARD_3D_THEMES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <label htmlFor="piece-set-select" className="sr-only">
             Piece set
           </label>
@@ -393,7 +489,17 @@ function AppContent() {
           }}
         />
         ) : (
-          <GameWorkspace />
+          <GameWorkspace
+            viewMode={viewMode}
+            board3DTheme={board3DTheme}
+            replayTrigger={replayTrigger}
+            onFallbackTo2D={() => {
+              setViewMode('2d');
+            }}
+            onReplayReveal={() => {
+              setReplayTrigger((n) => n + 1);
+            }}
+          />
         )}
       </div>
     </PieceSetProvider>
