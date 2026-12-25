@@ -1,4 +1,4 @@
-import { squareToAlgebraic, type Color } from '@hidden-queen/engine';
+import { squareToAlgebraic, type Color, type PieceId } from '@hidden-queen/engine';
 import { useEffect, useMemo, useState } from 'react';
 import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
@@ -11,7 +11,7 @@ import { LiveAnnouncer } from './components/LiveAnnouncer.js';
 import { ModeSelect } from './components/ModeSelect.js';
 import { MoveList } from './components/MoveList.js';
 import { OnlineRoomView } from './components/OnlineRoomView.js';
-import { ChessPiece, PieceSprite } from './components/PieceSprite.js';
+import { ChessPiece, PieceSetProvider, PieceSprite } from './components/PieceSprite.js';
 import { ReviewPanel } from './components/ReviewPanel.js';
 import { CurtainOverlay, SecretSetupBanner } from './components/SecretSetupOverlay.js';
 import {
@@ -21,6 +21,12 @@ import {
   type EvalBarDisplay,
 } from './game/evalBar.js';
 import { GameProvider, useGame } from './game/GameContext.js';
+import {
+  loadPieceSetPreference,
+  PIECE_SETS,
+  savePieceSetPreference,
+  type PieceSetId,
+} from './game/pieceSet.js';
 
 type ThemeId = 'linen-sage' | 'warm-walnut' | 'obsidian-slate';
 
@@ -44,6 +50,20 @@ function PlayerStrip({ color }: { readonly color: Color }) {
   const isFinished = timeoutWinner !== null || view.status.status !== 'ongoing';
   const isActive = !isFinished && view.turn === color;
   const label = color === 'w' ? 'White' : 'Black';
+  const revealedQueenIds = useMemo(() => {
+    const ids = new Set<PieceId>();
+    const pub = view.publicVariantState;
+    if (pub !== undefined) {
+      for (const ev of pub.revealEvents) {
+        ids.add(ev.pieceId);
+      }
+      if (pub.gameOverSecrets !== undefined) {
+        ids.add(pub.gameOverSecrets.w.pieceId);
+        ids.add(pub.gameOverSecrets.b.pieceId);
+      }
+    }
+    return ids;
+  }, [view.publicVariantState]);
 
   return (
     <div className={`player-strip${isActive ? ' player-strip--active' : ''}`}>
@@ -59,6 +79,7 @@ function PlayerStrip({ color }: { readonly color: Color }) {
           owner={color}
           capturedPieces={view.capturedPieces}
           board={view.board}
+          revealedQueenIds={revealedQueenIds}
         />
       </div>
       <Clock color={color} active={isActive} clock={clock} />
@@ -239,6 +260,7 @@ function GameWorkspace() {
 function AppContent() {
   const { snapshot, muted, toggleMute } = useGame();
   const [theme, setTheme] = useState<ThemeId>(() => loadThemePreference());
+  const [pieceSet, setPieceSet] = useState<PieceSetId>(() => loadPieceSetPreference());
   const [highContrast, setHighContrast] = useState(false);
   const [onlineState, setOnlineState] = useState<{
     readonly ruleset: 'standard' | 'hidden-queen';
@@ -272,10 +294,16 @@ function AppContent() {
     }
   }, [theme, highContrast]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-piece-set', pieceSet);
+    savePieceSetPreference(pieceSet);
+  }, [pieceSet]);
+
   return (
-    <div
-      className={`app-shell${isInGame ? ' app-shell--game' : ''}${isReviewOpen ? ' app-shell--review' : ''}`}
-    >
+    <PieceSetProvider value={pieceSet}>
+      <div
+        className={`app-shell${isInGame ? ' app-shell--game' : ''}${isReviewOpen ? ' app-shell--review' : ''}`}
+      >
       <PieceSprite />
       <LiveAnnouncer />
       <header className="app-header">
@@ -293,6 +321,24 @@ function AppContent() {
           </span>
         </div>
         <div className="header-actions">
+          <label htmlFor="piece-set-select" className="sr-only">
+            Piece set
+          </label>
+          <select
+            id="piece-set-select"
+            className="theme-select piece-set-select"
+            aria-label="Piece set"
+            value={pieceSet}
+            onChange={(e) => {
+              setPieceSet(e.target.value as PieceSetId);
+            }}
+          >
+            {PIECE_SETS.map((set) => (
+              <option key={set.id} value={set.id}>
+                {set.label}
+              </option>
+            ))}
+          </select>
           <label htmlFor="theme-select" className="sr-only">
             Board theme
           </label>
@@ -346,10 +392,11 @@ function AppContent() {
             setOnlineState({ ruleset });
           }}
         />
-      ) : (
-        <GameWorkspace />
-      )}
-    </div>
+        ) : (
+          <GameWorkspace />
+        )}
+      </div>
+    </PieceSetProvider>
   );
 }
 

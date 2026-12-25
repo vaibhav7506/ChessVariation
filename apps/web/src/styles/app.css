@@ -49,8 +49,8 @@ select {
 /* ---------- Piece styling ---------- */
 .hq-piece {
   display: block;
-  width: 84%;
-  height: 84%;
+  width: 88%;
+  height: 88%;
   pointer-events: none;
   user-select: none;
   filter: var(--hq-piece-shadow);
@@ -59,14 +59,28 @@ select {
 
 .hq-piece--w {
   color: var(--hq-piece-white-fill);
+  --piece-fill: var(--hq-piece-white-fill);
+  --piece-line: var(--hq-piece-white-stroke);
+  --piece-detail: var(--hq-piece-white-stroke);
+  --piece-accent: var(--hq-piece-white-stroke);
   --hq-piece-outline: var(--hq-piece-white-stroke);
   --hq-piece-detail: var(--hq-piece-white-stroke);
 }
 
 .hq-piece--b {
   color: var(--hq-piece-black-fill);
+  --piece-fill: var(--hq-piece-black-fill);
+  --piece-line: var(--hq-piece-black-stroke);
+  --piece-detail: var(--hq-piece-black-detail);
+  --piece-accent: var(--hq-piece-black-detail);
   --hq-piece-outline: var(--hq-piece-black-stroke);
   --hq-piece-detail: var(--hq-piece-black-detail);
+}
+
+/* Revealed secret queen ONLY — brass accent in both Geometric and Classic sets */
+.hq-piece--revealed-queen {
+  --piece-accent: var(--hq-brass, #b08535);
+  --hq-classic-brass-ring: 1;
 }
 
 .hq-piece--small {
@@ -2219,16 +2233,20 @@ select {
 
   .app-shell--game .theme-select {
     min-height: 44px;
-    max-width: 84px;
-    padding: 0 4px;
-    font-size: 10.5px;
+    max-width: 72px;
+    padding: 0 3px;
+    font-size: 10px;
+  }
+
+  .app-shell--game .piece-set-select {
+    max-width: 68px;
   }
 
   .app-shell--game .header-actions .btn-sm {
     min-height: 44px;
-    min-width: 44px;
-    padding: 0 6px;
-    font-size: 10.5px;
+    min-width: 40px;
+    padding: 0 5px;
+    font-size: 10px;
     line-height: 1.05;
     text-align: center;
   }
@@ -2878,14 +2896,18 @@ select {
   }
 
   .app-shell--game .theme-select {
-    max-width: 74px;
-    font-size: 10px;
+    max-width: 60px;
+    font-size: 9.5px;
+  }
+
+  .app-shell--game .piece-set-select {
+    max-width: 58px;
   }
 
   .app-shell--game .header-actions .btn-sm {
-    min-width: 40px;
+    min-width: 36px;
     padding: 0 4px;
-    font-size: 10px;
+    font-size: 9.5px;
   }
 }
 

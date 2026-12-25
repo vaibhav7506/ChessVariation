@@ -9,6 +9,7 @@ import {
   RANKS,
   squareToAlgebraic,
   type Piece,
+  type PieceId,
   type Square,
 } from '@hidden-queen/engine';
 import {
@@ -189,6 +190,29 @@ export function Board() {
     !view.viewerSecret.revealed
       ? view.viewerSecret.ownSecretPieceId
       : null;
+
+  // Publicly revealed secret queen IDs ONLY (never unrevealed hidden pawns).
+  const revealedQueenIds = useMemo(() => {
+    const ids = new Set<PieceId>();
+    const pub = view.publicVariantState;
+    if (pub !== undefined) {
+      for (const ev of pub.revealEvents) {
+        ids.add(ev.pieceId);
+      }
+      if (pub.gameOverSecrets !== undefined) {
+        ids.add(pub.gameOverSecrets.w.pieceId);
+        ids.add(pub.gameOverSecrets.b.pieceId);
+      }
+    }
+    if (review.open && review.report?.secretNotes !== undefined) {
+      for (const sn of review.report.secretNotes) {
+        if (sn.revealedAtPly !== null && (review.selectedPly === null || sn.revealedAtPly <= review.selectedPly)) {
+          ids.add(sn.pieceId);
+        }
+      }
+    }
+    return ids;
+  }, [review.open, review.report, review.selectedPly, view.publicVariantState]);
 
   // Reveal pulse animation target square (non-capture reveals on the board).
   const revealSquare =
@@ -765,7 +789,13 @@ export function Board() {
                 }`;
                 return (
                   <span key={slotKey} className={slotClass} style={slotStyle}>
-                    <ChessPiece color={piece.color} role={piece.role} />
+                    <ChessPiece
+                      color={piece.color}
+                      role={piece.role}
+                      revealedSecretQueen={
+                        piece.role === 'q' && revealedQueenIds.has(piece.id)
+                      }
+                    />
                   </span>
                 );
               })()}
@@ -916,7 +946,13 @@ export function Board() {
           style={{ left: drag.x, top: drag.y }}
           aria-hidden="true"
         >
-          <ChessPiece color={drag.piece.color} role={drag.piece.role} />
+          <ChessPiece
+            color={drag.piece.color}
+            role={drag.piece.role}
+            revealedSecretQueen={
+              drag.piece.role === 'q' && revealedQueenIds.has(drag.piece.id)
+            }
+          />
         </div>
       )}
 

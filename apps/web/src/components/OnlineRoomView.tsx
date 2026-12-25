@@ -361,6 +361,21 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
     propsRef.current = props;
   });
 
+  const revealedQueenIds = useMemo(() => {
+    const ids = new Set<PieceId>();
+    const pub = room.view.publicVariantState;
+    if (pub !== undefined) {
+      for (const ev of pub.revealEvents) {
+        ids.add(ev.pieceId);
+      }
+      if (pub.gameOverSecrets !== undefined) {
+        ids.add(pub.gameOverSecrets.w.pieceId);
+        ids.add(pub.gameOverSecrets.b.pieceId);
+      }
+    }
+    return ids;
+  }, [room.view.publicVariantState]);
+
   const canPremove = isPremoveAvailable({
     opponentType: 'human',
     isOnline: true,
@@ -770,7 +785,13 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
                     </span>
                   )}
                   {piece !== null && (
-                    <ChessPiece color={piece.color} role={piece.role} />
+                    <ChessPiece
+                      color={piece.color}
+                      role={piece.role}
+                      revealedSecretQueen={
+                        piece.role === 'q' && revealedQueenIds.has(piece.id)
+                      }
+                    />
                   )}
                   {isTarget && !isCap && <span className="legal-dot" aria-hidden="true" />}
                   {isCap && <span className="legal-ring" aria-hidden="true" />}

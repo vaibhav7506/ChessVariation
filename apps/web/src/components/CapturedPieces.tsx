@@ -1,4 +1,4 @@
-import type { Color, Piece, PieceRole } from '@hidden-queen/engine';
+import type { Color, Piece, PieceId, PieceRole } from '@hidden-queen/engine';
 import { ChessPiece } from './PieceSprite.js';
 
 const ROLE_VALUE: Record<PieceRole, number> = {
@@ -34,12 +34,14 @@ interface CapturedPiecesProps {
   readonly owner: Color;
   readonly capturedPieces: readonly Piece[];
   readonly board: readonly (Piece | null)[];
+  readonly revealedQueenIds?: ReadonlySet<PieceId>;
 }
 
 export function CapturedPieces({
   owner,
   capturedPieces,
   board,
+  revealedQueenIds,
 }: CapturedPiecesProps) {
   const capturedByOwner = capturedPieces
     .filter((piece) => piece.color !== owner)
@@ -59,7 +61,15 @@ export function CapturedPieces({
       }
     >
       {capturedByOwner.map((piece) => (
-        <ChessPiece key={piece.id} color={piece.color} role={piece.role} small />
+        <ChessPiece
+          key={piece.id}
+          color={piece.color}
+          role={piece.role}
+          small
+          revealedSecretQueen={
+            piece.role === 'q' && revealedQueenIds?.has(piece.id) === true
+          }
+        />
       ))}
       {advantage > 0 && <span className="material-diff">+{advantage}</span>}
     </div>

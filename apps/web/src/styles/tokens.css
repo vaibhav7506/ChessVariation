@@ -46,12 +46,17 @@
   --hq-cap-ring-dark: rgba(250, 249, 246, 0.5);
 
   /* Piece set tokens (consumed by PieceSprite currentColor + CSS custom props) */
+  --hq-brass: #b08535;
   --hq-piece-white-fill: #f7f5ef;
   --hq-piece-white-stroke: #1e2125;
   --hq-piece-black-fill: #23272c;
   --hq-piece-black-stroke: #101215;
   --hq-piece-black-detail: #ddd9ce;
   --hq-piece-stroke-width: 1.75;
+  --piece-fill: var(--hq-piece-white-fill);
+  --piece-line: var(--hq-piece-white-stroke);
+  --piece-detail: var(--hq-piece-white-stroke);
+  --piece-accent: var(--piece-detail);
 
   /* Grounded elevation (flat, tactile — zero neon/glow) */
   --hq-shadow-sm: 0 1px 2px rgba(24, 26, 29, 0.06);
@@ -171,6 +176,7 @@
   --hq-cap-ring-dark: rgba(238, 241, 244, 0.44);
 
   /* Crisp muted-light rim on Black pieces so they pop on dark squares */
+  --hq-brass: #cfa452;
   --hq-piece-white-fill: #f0ede5;
   --hq-piece-white-stroke: #14171a;
   --hq-piece-black-fill: #1b1f24;
@@ -212,6 +218,7 @@
   --hq-selected-light: #f5d867;
   --hq-selected-dark: #a68200;
   --hq-selected-ring: #000000;
+  --hq-brass: #9e6f14;
   --hq-piece-white-fill: #ffffff;
   --hq-piece-white-stroke: #000000;
   --hq-piece-black-fill: #0c0e11;
