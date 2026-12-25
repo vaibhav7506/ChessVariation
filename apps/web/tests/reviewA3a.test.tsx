@@ -277,9 +277,33 @@ describe('Hidden Queen review cards, Truth/Belief toggle, and post-game secret o
     const cards = buildHqSecretCards(HQ_REPORT);
     expect(cards).toHaveLength(2);
     expect(cards[0]?.choiceLine).toBe('White picked the e-pawn. Revealed on ply 1 (queen move).');
-    expect(cards[0]?.timingLine).toBe('Revealed at ply 1 of 2 (50% through the game).');
+    expect(cards[0]?.timingLine).toBe(
+      'Revealed at ply 1 of 2 (50% through the game). No clear difference in timing.',
+    );
     expect(cards[1]?.choiceLine).toBe('Black picked the d-pawn. It stayed hidden across all 2 plies.');
-    expect(cards[1]?.timingLine).toBe('Black kept full deception for all 2 plies.');
+    expect(cards[1]?.timingLine).toBe(
+      'Black never revealed (2 plies) — no clear difference in reveal timing.',
+    );
+
+    // Small swing (< 3% noise threshold) also reports no clear difference.
+    const smallSwingReport: GameReviewReport = {
+      ...HQ_REPORT,
+      moves: HQ_REPORT.moves.map((m) =>
+        m.ply === 2 ? { ...m, winProbLoss: 2.5 } : m,
+      ),
+    };
+    const smallCards = buildHqSecretCards(smallSwingReport);
+    expect(smallCards[1]?.timingLine).toMatch(/no clear difference/i);
+
+    // Large swing (>= 10%) highlights the specific ply window.
+    const largeSwingReport: GameReviewReport = {
+      ...HQ_REPORT,
+      moves: HQ_REPORT.moves.map((m) =>
+        m.ply === 2 ? { ...m, winProbLoss: 14.2 } : m,
+      ),
+    };
+    const largeCards = buildHqSecretCards(largeSwingReport);
+    expect(largeCards[1]?.timingLine).toContain('ply 2 (Nc6)');
   });
 
   it('refuses to expose secret outlines during live play', () => {

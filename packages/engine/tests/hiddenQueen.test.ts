@@ -5,11 +5,18 @@ import {
   applySanMove,
   asPieceId,
   createGame,
+  DEFAULT_SECRECY_BONUS_CP,
+  ENGINE_VERSION,
+  evaluateBoardWhite,
+  formatUci,
   getLegalMoves,
   hiddenQueenRuleset,
   isInCheck,
   perft,
+  pickBotSecretPawn,
   project,
+  reviewHiddenQueenGame,
+  searchHiddenQueenFromView,
   standardRuleset,
   START_FEN,
   tryApplyMove,
@@ -408,4 +415,134 @@ describe('Hidden Queen ruleset', () => {
     expect(JSON.stringify(spectatorView.publicVariantState)).not.toContain('w-p-c2');
     expect(JSON.stringify(spectatorView.publicVariantState)).not.toContain('b-p-f7');
   });
+
+  it('values unrevealed secret pawns as queens so a pure reveal has zero material jump', () => {
+    expect(DEFAULT_SECRECY_BONUS_CP).toBe(0);
+    const s0 = createGame(hiddenQueenRuleset, {
+      setupConfig: {
+        whiteSecretPieceId: asPieceId('w-p-e2'),
+        blackSecretPieceId: asPieceId('b-p-d7'),
+      },
+    });
+    const e2 = algebraicToSquare('e2');
+    const d7 = algebraicToSquare('d7');
+
+    // Pure reveal in place: hidden secret pawn on e2 vs revealed queen on e2.
+    const hiddenEval = evaluateBoardWhite(s0.board, { wSecretSq: e2, bSecretSq: d7 });
+    const revealedInPlace = s0.board.slice();
+    const e2Piece = s0.board[e2];
+    expect(e2Piece).not.toBeNull();
+    if (e2Piece === null || e2Piece === undefined) return;
+    revealedInPlace[e2] = { ...e2Piece, role: 'q' };
+    const revealedEval = evaluateBoardWhite(revealedInPlace, { wSecretSq: -1, bSecretSq: d7 });
+    expect(revealedEval - hiddenEval).toBe(0);
+
+    // Optional tunable secrecy bonus adds exact configured cp when non-zero.
+    const withBonus = evaluateBoardWhite(s0.board, {
+      wSecretSq: e2,
+      bSecretSq: -1,
+      secrecyBonusCp: 15,
+    });
+    const withoutBonus = evaluateBoardWhite(s0.board, {
+      wSecretSq: e2,
+      bSecretSq: -1,
+      secrecyBonusCp: 0,
+    });
+    expect(withBonus - withoutBonus).toBe(15);
+
+    // Non-capturing reveal move e2e5 shifts only by positional queen value, never +800cp.
+    const e2e5 = getLegalMoves(s0, hiddenQueenRuleset).find((m) => formatUci(m) === 'e2e5');
+    expect(e2e5).toBeDefined();
+    if (e2e5 === undefined) return;
+    const s1 = applyMove(s0, e2e5, hiddenQueenRuleset);
+    const afterE2E5 = evaluateBoardWhite(s1.board, { wSecretSq: -1, bSecretSq: d7 });
+    expect(Math.abs(afterE2E5 - hiddenEval)).toBeLessThan(100);
+  });
+
+  it('known game review no longer recommends a ply-1 reveal and bumps ENGINE_VERSION', () => {
+    expect(ENGINE_VERSION).toBe('2.1.0');
+    const setupConfig = {
+      whiteSecretPieceId: asPieceId('w-p-e2'),
+      blackSecretPieceId: asPieceId('b-p-d7'),
+    };
+    let g = createGame(hiddenQueenRuleset, { setupConfig });
+    for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) {
+      g = applySanMove(g, san, hiddenQueenRuleset);
+    }
+    const report = reviewHiddenQueenGame(g.history, setupConfig, START_FEN, {
+      depth: 2,
+      timePerPlyMs: 400,
+      sampleCount: 2,
+    });
+    expect(report.engineVersion).toBe(ENGINE_VERSION);
+    const ply1 = report.moves[0];
+    expect(ply1).toBeDefined();
+    // Ply-1 best move must NOT be a queen-style reveal of the e2 secret pawn.
+    expect(ply1?.bestMoveUci?.startsWith('e2')).not.toBe(true);
+    // White's secret was never revealed; ply 1/3 swings are small so reveal note does not push a ply-1 reveal.
+    expect(report.revealTimingNotes?.[0]?.note).not.toMatch(/e2e5|Qe5/i);
+  });
+
+  it('across 50 seeded bot games (depths 1-3), reveals are not clustered at ply 1-4 and are mostly tactical', () => {
+    let ply1Reveals = 0;
+    let earlyReveals = 0;
+    let earlyNonTactical = 0;
+    let totalReveals = 0;
+    let tacticalReveals = 0;
+
+    for (let game = 0; game < 50; game++) {
+      const depth = (game % 3) + 1;
+      const base = createGame(standardRuleset);
+      const wSec = pickBotSecretPawn(base.board, 'w', game * 97 + 3);
+      const bSec = pickBotSecretPawn(base.board, 'b', game * 131 + 11);
+      let st = createGame(hiddenQueenRuleset, {
+        setupConfig: { whiteSecretPieceId: wSec, blackSecretPieceId: bSec },
+      });
+      let firstReveal: { ply: number; tactical: boolean } | null = null;
+
+      for (let ply = 1; ply <= 16 && st.status.status === 'ongoing'; ply++) {
+        let applied = false;
+        for (let retry = 0; retry < 5 && !applied; retry++) {
+          const view = project(st, st.turn, hiddenQueenRuleset);
+          const res = searchHiddenQueenFromView(view, {
+            maxDepth: depth,
+            timeLimitMs: 120,
+            sampleCount: 2,
+            seed: game * 37 + ply * 7 + retry,
+          });
+          if (res.bestMove === null) break;
+          const beforeEvents = st.publicVariantState.revealEvents.length;
+          const r = tryApplyMove(st, res.bestMove, hiddenQueenRuleset);
+          st = r.state;
+          if (st.publicVariantState.revealEvents.length > beforeEvents && firstReveal === null) {
+            const ev = st.publicVariantState.revealEvents[st.publicVariantState.revealEvents.length - 1];
+            const isCap = r.ok && res.bestMove.capturedPieceId !== undefined;
+            const tactical =
+              isCap ||
+              ev?.reason === 'check' ||
+              ev?.reason === 'captured' ||
+              ev?.reason === 'king-safety';
+            firstReveal = { ply, tactical };
+          }
+          applied = r.ok;
+        }
+        if (!applied) break;
+      }
+
+      if (firstReveal !== null) {
+        totalReveals++;
+        if (firstReveal.tactical) tacticalReveals++;
+        if (firstReveal.ply === 1) ply1Reveals++;
+        if (firstReveal.ply <= 4) {
+          earlyReveals++;
+          if (!firstReveal.tactical) earlyNonTactical++;
+        }
+      }
+    }
+
+    expect(ply1Reveals).toBe(0);
+    expect(earlyNonTactical).toBe(0);
+    expect(earlyReveals).toBeLessThan(20);
+    expect(tacticalReveals).toBeGreaterThan(totalReveals * 0.5);
+  }, 30_000);
 });

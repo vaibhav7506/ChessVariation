@@ -1,5 +1,6 @@
 import {
   algebraicToSquare,
+  REVEAL_TIMING_NOISE_THRESHOLD_PCT,
   type GameReviewReport,
   type MoveRecord,
   type PieceId,
@@ -141,19 +142,24 @@ export function buildHqSecretCards(
     const worstPreReveal = ownMoves
       .slice()
       .sort((a, b) => b.winProbLoss - a.winProbLoss)[0];
-    const swingPct =
-      worstPreReveal !== undefined ? Math.round(worstPreReveal.winProbLoss) : 0;
+    const rawSwing = worstPreReveal?.winProbLoss ?? 0;
+    const swingPct = Math.round(rawSwing);
+    const withinNoise =
+      worstPreReveal === undefined ||
+      rawSwing < REVEAL_TIMING_NOISE_THRESHOLD_PCT;
 
     let timingLine: string;
     if (sn.revealedAtPly === null) {
-      timingLine =
-        worstPreReveal !== undefined && swingPct >= 10
+      timingLine = withinNoise
+        ? `${colorName} never revealed (${totalPlies} plies) — no clear difference in reveal timing.`
+        : swingPct >= 10
           ? `${colorName} never revealed (${totalPlies} plies). Largest swing: ply ${worstPreReveal.ply} (${worstPreReveal.san}), ~${swingPct}% loss.`
           : `${colorName} kept full deception for all ${totalPlies} plies.`;
     } else {
       const pctThrough = Math.round((sn.revealedAtPly / totalPlies) * 100);
-      const swingSuffix =
-        worstPreReveal !== undefined && swingPct >= 10
+      const swingSuffix = withinNoise
+        ? ' No clear difference in timing.'
+        : swingPct >= 10
           ? ` Largest pre-reveal swing: ply ${worstPreReveal.ply} (${worstPreReveal.san}), ~${swingPct}% loss.`
           : '';
       timingLine = `Revealed at ply ${sn.revealedAtPly} of ${totalPlies} (${pctThrough}% through the game).${swingSuffix}`;

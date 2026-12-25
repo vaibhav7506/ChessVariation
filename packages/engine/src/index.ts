@@ -58,8 +58,19 @@ export {
   searchHiddenQueenFromView,
 } from './search/determinize.js';
 export type { DeterminizedResult, DeterminizeOptions } from './search/determinize.js';
-export { evaluateBoard, evaluateBoardWhite, MATERIAL_CP } from './search/eval.js';
-export { ENGINE_VERSION, reviewHiddenQueenGame, reviewStandardGame } from './search/review.js';
+export {
+  DEFAULT_SECRECY_BONUS_CP,
+  evaluateBoard,
+  evaluateBoardWhite,
+  MATERIAL_CP,
+} from './search/eval.js';
+export type { SecretEvalOptions } from './search/eval.js';
+export {
+  ENGINE_VERSION,
+  REVEAL_TIMING_NOISE_THRESHOLD_PCT,
+  reviewHiddenQueenGame,
+  reviewStandardGame,
+} from './search/review.js';
 export type {
   GameReviewReport,
   RevealTimingNote,

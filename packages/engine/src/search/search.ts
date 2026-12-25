@@ -182,10 +182,14 @@ function scoreMoves(
       scores[i] = 800_000;
     } else if (m === k1 && k1 !== 0) {
       scores[i] = 750_000;
-    } else if (flag === FLAG_HQ_REVEAL) {
-      scores[i] = 500_000;
     } else if (flag === FLAG_CASTLE_K || flag === FLAG_CASTLE_Q) {
       scores[i] = 200_000;
+    } else if (flag === FLAG_HQ_REVEAL) {
+      // Quiet (non-capturing) reveals should not outrank normal quiet/developing
+      // moves on exact evaluation ties; capturing reveals hit the `cap !== 0` branch.
+      const from = moveFrom(m);
+      const to = moveTo(m);
+      scores[i] = (ss.history[histBase + from * 64 + to] ?? 0) - 10;
     } else {
       const from = moveFrom(m);
       const to = moveTo(m);
@@ -239,7 +243,14 @@ function quiescence(
     return 0;
   }
   if (ply >= MAX_PLY - 1) {
-    return evaluateFast(ss.pos.cells, ss.pos.turn, ss.pos.wKingSq, ss.pos.bKingSq);
+    return evaluateFast(
+      ss.pos.cells,
+      ss.pos.turn,
+      ss.pos.wKingSq,
+      ss.pos.bKingSq,
+      ss.pos.wSecretSq,
+      ss.pos.bSecretSq,
+    );
   }
 
   const inCheck = ss.pos.isInCheck(ss.pos.turn);
@@ -247,7 +258,14 @@ function quiescence(
   let standPat = -INF;
 
   if (!inCheck) {
-    standPat = evaluateFast(ss.pos.cells, ss.pos.turn, ss.pos.wKingSq, ss.pos.bKingSq);
+    standPat = evaluateFast(
+      ss.pos.cells,
+      ss.pos.turn,
+      ss.pos.wKingSq,
+      ss.pos.bKingSq,
+      ss.pos.wSecretSq,
+      ss.pos.bSecretSq,
+    );
     if (standPat >= beta) {
       return beta;
     }
@@ -348,7 +366,14 @@ function negamax(
 
   const hasHiddenSecrets = pos.wSecretSq >= 0 || pos.bSecretSq >= 0;
   if (!inCheck && !isPv) {
-    const staticEval = evaluateFast(pos.cells, pos.turn, pos.wKingSq, pos.bKingSq);
+    const staticEval = evaluateFast(
+      pos.cells,
+      pos.turn,
+      pos.wKingSq,
+      pos.bKingSq,
+      pos.wSecretSq,
+      pos.bSecretSq,
+    );
 
     // Reverse Futility Pruning (static null move) at shallow depths.
     if (searchDepth <= 3 && staticEval - 85 * searchDepth >= beta && Math.abs(beta) < MATE_BOUND) {
@@ -587,6 +612,8 @@ export function searchBestMove<
     ss.pos.turn,
     ss.pos.wKingSq,
     ss.pos.bKingSq,
+    ss.pos.wSecretSq,
+    ss.pos.bSecretSq,
   );
   let completedDepth = 0;
   let rootScores: ScoredMove[] = [];

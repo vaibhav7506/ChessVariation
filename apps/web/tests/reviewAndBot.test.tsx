@@ -237,8 +237,8 @@ describe('vs Bot and Post-Game Review UI', () => {
     expect(screen.getByText('91.0%')).toBeInTheDocument();
     expect(screen.getByText('74.5%')).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Move classification counts' })).toBeInTheDocument();
-    expect(screen.getByText(/Secret Pawn Choice/i)).toBeInTheDocument();
-    expect(screen.getByText(/Reveal Timing/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Secret Pawn Choice/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Reveal Timing/i })).toBeInTheDocument();
 
     // Summary screen appears first; click "Start review" to inspect moves table.
     await user.click(screen.getByRole('button', { name: 'Start review' }));

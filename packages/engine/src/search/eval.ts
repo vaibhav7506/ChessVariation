@@ -242,9 +242,20 @@ const bPawnCountByFile = new Int8Array(8);
 const wPawnMaxRankByFile = new Int8Array(8); // highest rank (0..7) of white pawn
 const bPawnMinRankByFile = new Int8Array(8); // lowest rank (0..7) of black pawn
 
+export const DEFAULT_SECRECY_BONUS_CP = 0;
+
+export interface SecretEvalOptions {
+  readonly wSecretSq?: number;
+  readonly bSecretSq?: number;
+  /** Optional bonus (in cp) while a player's secret piece remains hidden. Default 0. */
+  readonly secrecyBonusCp?: number;
+}
+
 /**
  * Fast tapered middlegame/endgame evaluation on a packed Int8Array(64) board.
  * Piece codes: 0=empty, 1..6=wP..wK, 7..12=bP..bK.
+ * In Hidden Queen mode, unrevealed secret squares (`wSecretSq`, `bSecretSq`)
+ * are valued as queens from the start so revealing never creates a material jump.
  * Returns centipawns from `turn`'s perspective.
  */
 export function evaluateFast(
@@ -252,6 +263,9 @@ export function evaluateFast(
   turn: 0 | 1, // 0 = white, 1 = black
   wKingSq: number,
   bKingSq: number,
+  wSecretSq = -1,
+  bSecretSq = -1,
+  secrecyBonusCp = DEFAULT_SECRECY_BONUS_CP,
 ): number {
   let mg = 0;
   let eg = 0;
@@ -266,9 +280,11 @@ export function evaluateFast(
 
   // Pass 1: material, PST, phase, bishop counts, pawn file statistics.
   for (let sq = 0; sq < 64; sq++) {
-    const code = cells[sq] ?? 0;
-    if (code === 0) continue;
-    const isWhite = code <= 6;
+    const rawCode = cells[sq] ?? 0;
+    if (rawCode === 0) continue;
+    const isWhite = rawCode <= 6;
+    const isSecret = sq === (isWhite ? wSecretSq : bSecretSq);
+    const code = isSecret ? (isWhite ? 5 : 11) : rawCode;
     const role = isWhite ? code : code - 6;
     const offset = code * 64 + sq;
 
@@ -337,9 +353,11 @@ export function evaluateFast(
 
   // Pass 2: passed pawns, rook open files, mobility (single fast scan).
   for (let sq = 0; sq < 64; sq++) {
-    const code = cells[sq] ?? 0;
-    if (code === 0) continue;
-    const isWhite = code <= 6;
+    const rawCode = cells[sq] ?? 0;
+    if (rawCode === 0) continue;
+    const isWhite = rawCode <= 6;
+    const isSecret = sq === (isWhite ? wSecretSq : bSecretSq);
+    const code = isSecret ? (isWhite ? 5 : 11) : rawCode;
     const role = isWhite ? code : code - 6;
     if (role === 6) continue;
     const f = sq & 7;
@@ -509,7 +527,7 @@ export function evaluateFast(
     }
   }
 
-  // MG King pawn shield (castled king safety).
+  // MG King pawn shield (castled king safety; secret queens are not pawns).
   if (wKingSq >= 0) {
     const wf = wKingSq & 7;
     const wr = wKingSq >> 3;
@@ -517,10 +535,12 @@ export function evaluateFast(
       const fMin = wf > 0 ? wf - 1 : 0;
       const fMax = wf < 7 ? wf + 1 : 7;
       for (let pf = fMin; pf <= fMax; pf++) {
-        const c1 = cells[(1 << 3) | pf] ?? 0;
-        const c2 = cells[(2 << 3) | pf] ?? 0;
-        if (c1 === 1) mg += 14;
-        else if (c2 === 1) mg += 7;
+        const sq1 = (1 << 3) | pf;
+        const sq2 = (2 << 3) | pf;
+        const c1 = cells[sq1] ?? 0;
+        const c2 = cells[sq2] ?? 0;
+        if (c1 === 1 && sq1 !== wSecretSq) mg += 14;
+        else if (c2 === 1 && sq2 !== wSecretSq) mg += 7;
         else mg -= 14;
       }
     }
@@ -532,12 +552,26 @@ export function evaluateFast(
       const fMin = bf > 0 ? bf - 1 : 0;
       const fMax = bf < 7 ? bf + 1 : 7;
       for (let pf = fMin; pf <= fMax; pf++) {
-        const c1 = cells[(6 << 3) | pf] ?? 0;
-        const c2 = cells[(5 << 3) | pf] ?? 0;
-        if (c1 === 7) mg -= 14;
-        else if (c2 === 7) mg -= 7;
+        const sq1 = (6 << 3) | pf;
+        const sq2 = (5 << 3) | pf;
+        const c1 = cells[sq1] ?? 0;
+        const c2 = cells[sq2] ?? 0;
+        if (c1 === 7 && sq1 !== bSecretSq) mg -= 14;
+        else if (c2 === 7 && sq2 !== bSecretSq) mg -= 7;
         else mg += 14;
       }
+    }
+  }
+
+  // Optional tunable secrecy term (default 0).
+  if (secrecyBonusCp !== 0) {
+    if (wSecretSq >= 0) {
+      mg += secrecyBonusCp;
+      eg += secrecyBonusCp;
+    }
+    if (bSecretSq >= 0) {
+      mg -= secrecyBonusCp;
+      eg -= secrecyBonusCp;
     }
   }
 
@@ -553,33 +587,12 @@ const SCRATCH_CELLS = new Int8Array(64);
 
 /**
  * Static board evaluation in centipawns from White's perspective.
- * Hidden secret pawns sit on the board as `role === 'p'`, so they score ~100 cp
- * until revealed (when their role becomes `'q'`, scoring ~900–1025 cp).
+ * In Hidden Queen mode, pass `options.wSecretSq` / `options.bSecretSq` so
+ * unrevealed secret pieces are valued as queens from the start.
  */
-export function evaluateBoardWhite(board: readonly (Piece | null)[]): number {
-  let wKingSq = -1;
-  let bKingSq = -1;
-  for (let sq = 0; sq < SQUARE_COUNT; sq++) {
-    const piece = board[sq];
-    if (piece === null || piece === undefined) {
-      SCRATCH_CELLS[sq] = 0;
-    } else {
-      const code = ROLE_TO_CODE[piece.role] + (piece.color === 'b' ? 6 : 0);
-      SCRATCH_CELLS[sq] = code;
-      if (code === 6) wKingSq = sq;
-      else if (code === 12) bKingSq = sq;
-    }
-  }
-  // Subtract tempo so evaluateBoardWhite stays side-independent like before.
-  const whitePlusTempo = evaluateFast(SCRATCH_CELLS, 0, wKingSq, bKingSq);
-  // Compute exact side-to-move phase for clean subtraction is unnecessary; just return score directly for static callers.
-  return whitePlusTempo;
-}
-
-/** Static evaluation in centipawns from `turn`'s perspective. */
-export function evaluateBoard(
+export function evaluateBoardWhite(
   board: readonly (Piece | null)[],
-  turn: Color,
+  options?: SecretEvalOptions,
 ): number {
   let wKingSq = -1;
   let bKingSq = -1;
@@ -594,7 +607,45 @@ export function evaluateBoard(
       else if (code === 12) bKingSq = sq;
     }
   }
-  return evaluateFast(SCRATCH_CELLS, turn === 'w' ? 0 : 1, wKingSq, bKingSq);
+  return evaluateFast(
+    SCRATCH_CELLS,
+    0,
+    wKingSq,
+    bKingSq,
+    options?.wSecretSq ?? -1,
+    options?.bSecretSq ?? -1,
+    options?.secrecyBonusCp ?? DEFAULT_SECRECY_BONUS_CP,
+  );
+}
+
+/** Static evaluation in centipawns from `turn`'s perspective. */
+export function evaluateBoard(
+  board: readonly (Piece | null)[],
+  turn: Color,
+  options?: SecretEvalOptions,
+): number {
+  let wKingSq = -1;
+  let bKingSq = -1;
+  for (let sq = 0; sq < SQUARE_COUNT; sq++) {
+    const piece = board[sq];
+    if (piece === null || piece === undefined) {
+      SCRATCH_CELLS[sq] = 0;
+    } else {
+      const code = ROLE_TO_CODE[piece.role] + (piece.color === 'b' ? 6 : 0);
+      SCRATCH_CELLS[sq] = code;
+      if (code === 6) wKingSq = sq;
+      else if (code === 12) bKingSq = sq;
+    }
+  }
+  return evaluateFast(
+    SCRATCH_CELLS,
+    turn === 'w' ? 0 : 1,
+    wKingSq,
+    bKingSq,
+    options?.wSecretSq ?? -1,
+    options?.bSecretSq ?? -1,
+    options?.secrecyBonusCp ?? DEFAULT_SECRECY_BONUS_CP,
+  );
 }
 
 export { fileOf, rankOf };

@@ -89,6 +89,11 @@ Piece becomes a normal queen from then on, with an animation:
 - Bump `ENGINE_VERSION` in `packages/engine/src/search/review.ts` whenever
   evaluation weights, search logic, or rules change so cached post-game reviews
   invalidate automatically.
+  - `2.1.0`: Hidden Queen evaluation values unrevealed secret pieces as queens
+    from move 1 (with tunable `DEFAULT_SECRECY_BONUS_CP = 0`) so revealing is
+    never a +8 material swing; quiet reveals no longer outrank normal quiet
+    moves on ties; reveal-timing notes report "no clear difference" below 3%
+    win-probability swing.
 - Stack: React + Vite + TypeScript, Vitest + React Testing Library.
   State management: minimal (React `useReducer` + Context; no external store unless later phases require it).
 

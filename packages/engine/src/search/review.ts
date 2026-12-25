@@ -21,7 +21,13 @@ import {
  * Bump whenever evaluation weights, search logic, or rules change so cached
  * post-game reviews in client storage invalidate cleanly.
  */
-export const ENGINE_VERSION = '2.0.0';
+export const ENGINE_VERSION = '2.1.0';
+
+/**
+ * Win-probability difference (percentage points) below which reveal timing
+ * differences are treated as noise rather than recommending another ply.
+ */
+export const REVEAL_TIMING_NOISE_THRESHOLD_PCT = 3;
 
 export interface ReviewedMove {
   readonly ply: number;
@@ -150,19 +156,27 @@ function buildHiddenQueenNotes(
         note:
           worstPreRevealMove !== undefined && worstPreRevealMove.winProbLoss >= 10
             ? `Never revealed. Look at ply ${worstPreRevealMove.ply} (${worstPreRevealMove.san}) for an earlier tactical window.`
-            : 'Never revealed — maintained deception throughout the game.',
+            : worstPreRevealMove !== undefined &&
+                worstPreRevealMove.winProbLoss < REVEAL_TIMING_NOISE_THRESHOLD_PCT
+              ? 'Never revealed — no clear difference in reveal timing.'
+              : 'Never revealed — maintained deception throughout the game.',
       });
     } else if (ev.reason === 'captured') {
       revealTimingNotes.push({
         color,
         note: `Captured before revealing on ply ${ev.ply}. Revealing earlier could have saved the queen.`,
       });
+    } else if (worstPreRevealMove === undefined || worstPreRevealMove.winProbLoss < REVEAL_TIMING_NOISE_THRESHOLD_PCT) {
+      revealTimingNotes.push({
+        color,
+        note: `Revealed on ply ${ev.ply} (${ev.reason}) — no clear difference in timing.`,
+      });
     } else if (ev.ply <= 6) {
       revealTimingNotes.push({
         color,
         note: `Revealed very early (ply ${ev.ply}). Strong if it won forcing material; otherwise it gave up the hidden surprise early.`,
       });
-    } else if (worstPreRevealMove !== undefined && worstPreRevealMove.winProbLoss >= 12) {
+    } else if (worstPreRevealMove.winProbLoss >= 12) {
       revealTimingNotes.push({
         color,
         note: `Revealed on ply ${ev.ply}. Consider ply ${worstPreRevealMove.ply} (${worstPreRevealMove.san}) as a sharper timing window.`,
