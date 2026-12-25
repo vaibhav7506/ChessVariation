@@ -126,4 +126,22 @@ describe('gameReducer controller', () => {
     s = gameReducer(s, { type: 'submit-san', san: 'Qxd9', now: 1000 });
     expect(s.sanError).toMatch(/Illegal|unrecognized/i);
   });
+
+  it('clears botError and bumps botRetryToken on retry-bot in active vs-bot games', () => {
+    let s = gameReducer(createInitialControllerState(), {
+      type: 'start-game',
+      mode: 'standard',
+      opponentType: 'bot',
+      humanColor: 'w',
+      clockConfig: null,
+    });
+    const prevToken = s.botRetryToken;
+    s = gameReducer(s, { type: 'set-bot-error', message: 'Engine worker failed' });
+    expect(s.botError).toBe('Engine worker failed');
+    expect(s.botThinking).toBe(false);
+
+    s = gameReducer(s, { type: 'retry-bot' });
+    expect(s.botError).toBeNull();
+    expect(s.botRetryToken).toBe(prevToken + 1);
+  });
 });

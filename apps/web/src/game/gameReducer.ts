@@ -140,6 +140,7 @@ export type GameAction =
   | { readonly type: 'submit-san'; readonly san: string; readonly now: number }
   | { readonly type: 'set-bot-thinking'; readonly thinking: boolean }
   | { readonly type: 'set-bot-error'; readonly message: string | null }
+  | { readonly type: 'retry-bot' }
   | { readonly type: 'apply-bot-move'; readonly uci: string; readonly now: number }
   | { readonly type: 'set-focus-square'; readonly square: Square }
   | { readonly type: 'clear-selection' }
@@ -1020,6 +1021,20 @@ export function gameReducer(
 
     case 'set-bot-error':
       return { ...state, botThinking: false, botError: action.message };
+
+    case 'retry-bot':
+      if (
+        state.opponentType !== 'bot' ||
+        state.setupPhase !== 'active' ||
+        isGameFinished(state)
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        botError: null,
+        botRetryToken: state.botRetryToken + 1,
+      };
 
     case 'apply-bot-move': {
       if (isGameFinished(state) || state.setupPhase !== 'active') {

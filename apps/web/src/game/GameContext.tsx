@@ -158,7 +158,7 @@ export function GameProvider({
   useEffect(() => {
     return () => {
       if (workerClient === undefined) {
-        ownedClientRef.current?.cancel();
+        ownedClientRef.current?.dispose();
       }
       if (evalWorkerClient === undefined) {
         ownedEvalClientRef.current?.cancel();
@@ -206,7 +206,7 @@ export function GameProvider({
     let cancelled = false;
     let minDelayDone = false;
     let pendingReply: { bestMoveUci: string | null } | null = null;
-    const MIN_BOT_DELAY_MS = 400;
+    const MIN_BOT_DELAY_MS = 1000;
     const current = stateRef.current;
     const client = getClient();
     dispatch({ type: 'set-bot-thinking', thinking: true });

@@ -103,7 +103,7 @@ function MatchConsoleHeader() {
 }
 
 function GameWorkspace() {
-  const { snapshot, showEval, liveEval, liveEvalAvailability, sandbox } = useGame();
+  const { snapshot, dispatch, showEval, liveEval, liveEvalAvailability, sandbox } = useGame();
   const isPickingBlack = snapshot.setupPhase === 'pick-black';
   const effectiveFlipped =
     isPickingBlack
@@ -215,6 +215,15 @@ function GameWorkspace() {
         {snapshot.botError !== null && (
           <div className="inline-prompt" role="alert">
             <span className="san-error">{snapshot.botError}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                dispatch({ type: 'retry-bot' });
+              }}
+            >
+              Retry
+            </button>
           </div>
         )}
         <GameOverBanner />

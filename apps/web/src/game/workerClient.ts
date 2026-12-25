@@ -40,6 +40,7 @@ export interface ReviewCallbacks {
 export class EngineWorkerClient {
   private worker: Worker | null = null;
   private nextId = 1;
+  private activeId: number | null = null;
   private activeReject: ((reason: Error) => void) | null = null;
 
   private ensureWorker(): Worker {
@@ -52,16 +53,33 @@ export class EngineWorkerClient {
     return this.worker;
   }
 
-  public cancel(): void {
+  private terminateWorker(): void {
     if (this.worker !== null) {
       this.worker.terminate();
       this.worker = null;
     }
-    if (this.activeReject !== null) {
-      const reject = this.activeReject;
-      this.activeReject = null;
-      reject(new Error('CANCELLED'));
+  }
+
+  /**
+   * Cancels any in-flight request. When the worker is idle (previous request
+   * already completed), it is kept alive so subsequent turns avoid respawning
+   * the worker bundle and re-allocating the transposition table.
+   */
+  public cancel(): void {
+    if (this.activeReject === null) {
+      return;
     }
+    this.activeId = null;
+    this.terminateWorker();
+    const reject = this.activeReject;
+    this.activeReject = null;
+    reject(new Error('CANCELLED'));
+  }
+
+  /** Unconditionally cancels any active work and terminates the worker. */
+  public dispose(): void {
+    this.cancel();
+    this.terminateWorker();
   }
 
   private run<T>(
@@ -69,53 +87,110 @@ export class EngineWorkerClient {
     callbacks?: ReviewCallbacks,
   ): Promise<T> {
     this.cancel();
-    const id = this.nextId++;
-    const worker = this.ensureWorker();
 
     return new Promise<T>((resolve, reject) => {
-      this.activeReject = reject;
+      let settled = false;
 
-      worker.onmessage = (event: MessageEvent<EngineWorkerResponse>) => {
-        const msg = event.data;
-        if (msg.id !== id) {
-          return;
-        }
-        if (msg.type === 'review-progress') {
-          callbacks?.onProgress?.(msg.done, msg.total);
-          return;
-        }
-        if (msg.type === 'review-move-batch') {
-          callbacks?.onMoveBatch?.({
-            rulesetId: msg.rulesetId,
-            searchDepth: msg.searchDepth,
-            startFen: msg.startFen,
-            moves: msg.moves,
-            done: msg.done,
-            total: msg.total,
-          });
-          return;
-        }
+      const finishResolve = (value: T) => {
+        if (settled) return;
+        settled = true;
+        this.activeId = null;
         this.activeReject = null;
-        if (msg.type === 'error') {
-          reject(new Error(msg.message));
-        } else if (msg.type === 'search-result') {
-          resolve({
-            bestMoveUci: msg.bestMoveUci,
-            scoreCp: msg.scoreCp,
-            depth: msg.depth,
-            nodes: msg.nodes,
-          } as T);
-        } else {
-          resolve(msg.report as T);
+        resolve(value);
+      };
+
+      const finishReject = (reason: Error) => {
+        if (settled) return;
+        settled = true;
+        this.activeId = null;
+        this.activeReject = null;
+        reject(reason);
+      };
+
+      const executeAttempt = (isRetry: boolean) => {
+        if (settled) return;
+        const id = this.nextId++;
+        this.activeId = id;
+        this.activeReject = finishReject;
+
+        let worker: Worker;
+        try {
+          worker = this.ensureWorker();
+        } catch (err) {
+          this.terminateWorker();
+          if (!isRetry) {
+            executeAttempt(true);
+            return;
+          }
+          finishReject(err instanceof Error ? err : new Error('Engine worker failed'));
+          return;
+        }
+
+        worker.onmessage = (event: MessageEvent<EngineWorkerResponse>) => {
+          if (settled || this.activeId !== id) {
+            return;
+          }
+          const msg = event.data;
+          if (msg.id !== id) {
+            return;
+          }
+          if (msg.type === 'review-progress') {
+            callbacks?.onProgress?.(msg.done, msg.total);
+            return;
+          }
+          if (msg.type === 'review-move-batch') {
+            callbacks?.onMoveBatch?.({
+              rulesetId: msg.rulesetId,
+              searchDepth: msg.searchDepth,
+              startFen: msg.startFen,
+              moves: msg.moves,
+              done: msg.done,
+              total: msg.total,
+            });
+            return;
+          }
+          if (msg.type === 'error') {
+            finishReject(new Error(msg.message));
+          } else if (msg.type === 'search-result') {
+            finishResolve({
+              bestMoveUci: msg.bestMoveUci,
+              scoreCp: msg.scoreCp,
+              depth: msg.depth,
+              nodes: msg.nodes,
+            } as T);
+          } else {
+            finishResolve(msg.report as T);
+          }
+        };
+
+        worker.onerror = (event) => {
+          if (settled || this.activeId !== id) {
+            return;
+          }
+          // Reset the broken worker and retry once on a fresh instance before
+          // surfacing an error to the UI.
+          this.terminateWorker();
+          if (!isRetry) {
+            executeAttempt(true);
+            return;
+          }
+          const message = event.message || 'Engine worker failed';
+          finishReject(new Error(message));
+        };
+
+        try {
+          worker.postMessage({ ...request, id });
+        } catch (err) {
+          this.terminateWorker();
+          if (!isRetry) {
+            executeAttempt(true);
+            return;
+          }
+          finishReject(err instanceof Error ? err : new Error('Engine worker failed'));
         }
       };
 
-      worker.onerror = (event) => {
-        this.activeReject = null;
-        reject(new Error(event.message || 'Engine worker failed'));
-      };
-
-      worker.postMessage({ ...request, id });
+      executeAttempt(false);
     });
   }
 
