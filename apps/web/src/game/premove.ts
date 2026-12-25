@@ -70,12 +70,15 @@ function isQueenGeometry(df: number, dr: number): boolean {
  * Pseudo-legal premove geometry computed strictly from `PlayerView`.
  * Ignores checks, pins, and intervening blockers (since the opponent has not
  * moved yet), and never inspects opponent secrets.
+ * When `options.allowOwnTarget` is true (drag-to-premove), allows recapture
+ * premoves onto a square currently occupied by the player's own piece.
  */
 export function isPseudoLegalPremove(
   view: AnyPlayerView,
   yourColor: Color,
   from: Square,
   to: Square,
+  options?: { readonly allowOwnTarget?: boolean },
 ): boolean {
   assertPlayerViewForPremove(view);
   if (from === to) {
@@ -86,7 +89,12 @@ export function isPseudoLegalPremove(
     return false;
   }
   const target = view.board[to];
-  if (target !== null && target !== undefined && target.color === yourColor) {
+  if (
+    options?.allowOwnTarget !== true &&
+    target !== null &&
+    target !== undefined &&
+    target.color === yourColor
+  ) {
     return false;
   }
 

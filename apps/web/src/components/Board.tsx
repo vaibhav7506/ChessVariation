@@ -70,6 +70,14 @@ export function Board() {
 
   const gridRef = useRef<HTMLDivElement>(null);
   const squareRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const justDraggedRef = useRef<{ readonly from: Square; readonly to: Square | null } | null>(null);
+  const justDraggedTimerRef = useRef<number | null>(null);
+  const dragContextRef = useRef<{
+    view: typeof view;
+    canPremove: boolean;
+    humanColor: typeof humanColor;
+    effectiveFlipped: boolean;
+  } | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [premovePick, setPremovePick] = useState<{
     readonly square: Square;
@@ -337,6 +345,16 @@ export function Board() {
     return squares;
   }, [effectiveFlipped]);
 
+  // Keep latest values in a ref so the drag effect never re-binds every 100ms clock tick.
+  useEffect(() => {
+    dragContextRef.current = {
+      view,
+      canPremove,
+      humanColor,
+      effectiveFlipped,
+    };
+  });
+
   useEffect(() => {
     if (drag === null) {
       return;
@@ -360,8 +378,10 @@ export function Board() {
       if (event.pointerId !== drag.pointerId) {
         return;
       }
-      if (drag.moved && drag.ply === view.moveCount && gridRef.current !== null) {
+      const ctx = dragContextRef.current;
+      if (drag.moved && ctx !== null && drag.ply === ctx.view.moveCount && gridRef.current !== null) {
         const rect = gridRef.current.getBoundingClientRect();
+        let dropSquare: Square | null = null;
         if (
           rect.width > 0 &&
           rect.height > 0 &&
@@ -378,25 +398,40 @@ export function Board() {
             7,
             Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 8)),
           );
-          const file = effectiveFlipped ? 7 - col : col;
-          const rank = effectiveFlipped ? row : 7 - row;
+          const file = ctx.effectiveFlipped ? 7 - col : col;
+          const rank = ctx.effectiveFlipped ? row : 7 - row;
           const to = makeSquare(file, rank);
+          dropSquare = to;
           if (to !== drag.from) {
-            if (drag.isPremoveDrag && canPremove) {
-              if (isPseudoLegalPremove(view, humanColor, drag.from, to)) {
+            if (drag.isPremoveDrag && ctx.canPremove) {
+              if (
+                isPseudoLegalPremove(ctx.view, ctx.humanColor, drag.from, to, {
+                  allowOwnTarget: true,
+                })
+              ) {
                 setPremovePick(null);
-                if (isPromotionPremove(view, humanColor, drag.from, to)) {
-                  setPremovePromo({ from: drag.from, to, ply: view.moveCount });
+                if (isPromotionPremove(ctx.view, ctx.humanColor, drag.from, to)) {
+                  setPremovePromo({ from: drag.from, to, ply: ctx.view.moveCount });
                 } else {
                   dispatch({ type: 'set-premove', premove: { from: drag.from, to } });
                 }
               }
             } else if (!drag.isPremoveDrag) {
-              setDroppedMove({ from: drag.from, to, ply: view.moveCount + 1 });
+              setDroppedMove({ from: drag.from, to, ply: ctx.view.moveCount + 1 });
               dispatch({ type: 'attempt-move', from: drag.from, to, now: Date.now() });
             }
           }
         }
+        // Suppress only the immediate synthetic click on the drag origin/drop square
+        // so dragging a premove cannot cancel itself without blocking clicks elsewhere.
+        justDraggedRef.current = { from: drag.from, to: dropSquare };
+        if (justDraggedTimerRef.current !== null) {
+          window.clearTimeout(justDraggedTimerRef.current);
+        }
+        justDraggedTimerRef.current = window.setTimeout(() => {
+          justDraggedRef.current = null;
+          justDraggedTimerRef.current = null;
+        }, 0);
       }
       setDrag(null);
     };
@@ -409,7 +444,7 @@ export function Board() {
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
     };
-  }, [canPremove, dispatch, drag, effectiveFlipped, humanColor, view]);
+  }, [dispatch, drag]);
 
   const handlePointerDown = (
     event: PointerEvent<HTMLButtonElement>,
@@ -653,6 +688,13 @@ export function Board() {
                 handlePointerDown(e, sq);
               }}
               onClick={() => {
+                const suppressed = justDraggedRef.current;
+                if (suppressed !== null) {
+                  justDraggedRef.current = null;
+                  if (suppressed.from === sq || suppressed.to === sq) {
+                    return;
+                  }
+                }
                 if (sandbox !== null) {
                   if (sandbox.isFinished || sandboxPromo !== null) return;
                   const p = sandbox.board[sq];

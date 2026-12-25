@@ -109,8 +109,14 @@ describe('premove pure helpers (PlayerView only)', () => {
     // Pawn can premove forward or diagonal (anticipating capture).
     expect(isPseudoLegalPremove(view, 'w', algebraicToSquare('e4'), algebraicToSquare('e5'))).toBe(true);
     expect(isPseudoLegalPremove(view, 'w', algebraicToSquare('e4'), algebraicToSquare('d5'))).toBe(true);
-    // Own occupied square disallowed.
+    // Own occupied square disallowed by default (click re-selects own piece),
+    // but allowed when drag-to-premove requests recapture (`allowOwnTarget: true`).
     expect(isPseudoLegalPremove(view, 'w', algebraicToSquare('d1'), algebraicToSquare('d2'))).toBe(false);
+    expect(
+      isPseudoLegalPremove(view, 'w', algebraicToSquare('d1'), algebraicToSquare('d2'), {
+        allowOwnTarget: true,
+      }),
+    ).toBe(true);
     // Knight move works.
     expect(isPseudoLegalPremove(view, 'w', algebraicToSquare('g1'), algebraicToSquare('f3'))).toBe(true);
   });

@@ -10,7 +10,13 @@ import {
   type PromotionRole,
   type Square,
 } from '@hidden-queen/engine';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   getDefaultServerUrl,
   getSavedRejoinToken,
@@ -334,6 +340,25 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
   const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
   const [premovePick, setPremovePick] = useState<{ square: Square; ply: number } | null>(null);
   const [premovePromo, setPremovePromo] = useState<{ from: Square; to: Square; ply: number } | null>(null);
+  const [onlineDrag, setOnlineDrag] = useState<{
+    readonly from: Square;
+    readonly piece: { readonly color: 'w' | 'b'; readonly role: 'p' | 'n' | 'b' | 'r' | 'q' | 'k' };
+    readonly x: number;
+    readonly y: number;
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startY: number;
+    readonly moved: boolean;
+    readonly ply: number;
+    readonly isPremoveDrag: boolean;
+  } | null>(null);
+  const onlineGridRef = useRef<HTMLDivElement>(null);
+  const justDraggedRef = useRef<{ readonly from: Square; readonly to: Square | null } | null>(null);
+  const justDraggedTimerRef = useRef<number | null>(null);
+  const propsRef = useRef(props);
+  useEffect(() => {
+    propsRef.current = props;
+  });
 
   const canPremove = isPremoveAvailable({
     opponentType: 'human',
@@ -355,17 +380,19 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
       : null;
 
   // Send queued online premove ~100ms after the opponent's move arrives.
+  // Uses propsRef so unrelated re-renders (e.g. disconnect countdown ticks)
+  // NEVER reset the 100ms execution timer.
   useEffect(() => {
     if (!myTurn || premove === null) {
       return;
     }
     const id = window.setTimeout(() => {
-      props.onSendPremove(premove);
+      propsRef.current.onSendPremove(premove);
     }, 100);
     return () => {
       window.clearTimeout(id);
     };
-  }, [myTurn, premove, props, room.phase, room.view.moveCount]);
+  }, [myTurn, premove, room.view.moveCount]);
 
   // Cancel queued online premove on Escape.
   useEffect(() => {
@@ -378,7 +405,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
         setPremovePick(null);
         setPremovePromo(null);
         if (premove !== null) {
-          props.onCancelPremove();
+          propsRef.current.onCancelPremove();
         }
       }
     };
@@ -386,7 +413,141 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [canPremove, premove, premovePick, premovePromo, props]);
+  }, [canPremove, premove, premovePick, premovePromo]);
+
+  // Drag-to-move & drag-to-premove (with mid-drag ply race guard & synthetic-click guard).
+  const dragCtxRef = useRef({ room, myTurn, canPremove, flipped, pendingPromo, activePremovePromo });
+  useEffect(() => {
+    dragCtxRef.current = { room, myTurn, canPremove, flipped, pendingPromo, activePremovePromo };
+  });
+
+  useEffect(() => {
+    if (onlineDrag === null) {
+      return;
+    }
+    const onMove = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== onlineDrag.pointerId) return;
+      const moved =
+        onlineDrag.moved ||
+        Math.hypot(e.clientX - onlineDrag.startX, e.clientY - onlineDrag.startY) >= 6;
+      setOnlineDrag((prev) =>
+        prev === null ? null : { ...prev, x: e.clientX, y: e.clientY, moved },
+      );
+    };
+    const onUp = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== onlineDrag.pointerId) return;
+      const ctx = dragCtxRef.current;
+      if (
+        onlineDrag.moved &&
+        onlineDrag.ply === ctx.room.view.moveCount &&
+        onlineGridRef.current !== null
+      ) {
+        const rect = onlineGridRef.current.getBoundingClientRect();
+        let dropSquare: Square | null = null;
+        if (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+        ) {
+          const col = Math.min(7, Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * 8)));
+          const row = Math.min(7, Math.max(0, Math.floor(((e.clientY - rect.top) / rect.height) * 8)));
+          const to = makeSquare(ctx.flipped ? 7 - col : col, ctx.flipped ? row : 7 - row);
+          dropSquare = to;
+          if (to !== onlineDrag.from) {
+            if (onlineDrag.isPremoveDrag && ctx.canPremove) {
+              if (
+                isPseudoLegalPremove(ctx.room.view, ctx.room.yourColor, onlineDrag.from, to, {
+                  allowOwnTarget: true,
+                })
+              ) {
+                setPremovePick(null);
+                if (isPromotionPremove(ctx.room.view, ctx.room.yourColor, onlineDrag.from, to)) {
+                  setPremovePromo({ from: onlineDrag.from, to, ply: ctx.room.view.moveCount });
+                } else {
+                  propsRef.current.onSetPremove({ from: onlineDrag.from, to });
+                }
+              }
+            } else if (!onlineDrag.isPremoveDrag && ctx.myTurn) {
+              const matching = ctx.room.legalMoves.filter(
+                (m) => m.from === onlineDrag.from && m.to === to,
+              );
+              if (matching.length > 1 && matching.some((m) => m.kind === 'promotion')) {
+                propsRef.current.onPendingPromo({ from: onlineDrag.from, to });
+              } else if (matching[0] !== undefined) {
+                const mv = matching[0];
+                propsRef.current.onSend({
+                  type: 'make-move',
+                  from: mv.from,
+                  to: mv.to,
+                  ...(mv.promotion !== undefined ? { promotion: mv.promotion } : {}),
+                });
+              }
+            }
+          }
+        }
+        justDraggedRef.current = { from: onlineDrag.from, to: dropSquare };
+        if (justDraggedTimerRef.current !== null) {
+          window.clearTimeout(justDraggedTimerRef.current);
+        }
+        justDraggedTimerRef.current = window.setTimeout(() => {
+          justDraggedRef.current = null;
+          justDraggedTimerRef.current = null;
+        }, 0);
+      }
+      setOnlineDrag(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [onlineDrag]);
+
+  const handleOnlinePointerDown = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    sq: Square,
+  ) => {
+    if (e.button !== 0 || pendingPromo !== null || activePremovePromo !== null) {
+      return;
+    }
+    const piece = room.view.board[sq];
+    if (piece === null || piece === undefined || piece.color !== room.yourColor) {
+      return;
+    }
+    if (canPremove) {
+      setOnlineDrag({
+        from: sq,
+        piece,
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        ply: room.view.moveCount,
+        isPremoveDrag: true,
+      });
+    } else if (myTurn) {
+      setOnlineDrag({
+        from: sq,
+        piece,
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        ply: room.view.moveCount,
+        isPremoveDrag: false,
+      });
+    }
+  };
 
   useEffect(() => {
     if (oppForfeitAt === null || room.connected[oppColor]) {
@@ -536,6 +697,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
           <div className="board-bezel">
             <div className="board-wrapper">
               <div
+                ref={onlineGridRef}
                 className="board-grid"
                 role="grid"
                 aria-label="Online chess board"
@@ -582,7 +744,17 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
                   data-square={squareToAlgebraic(sq)}
                   className={classes.join(' ')}
                   aria-label={`${squareToAlgebraic(sq)}, ${piece ? `${piece.color === 'w' ? 'White' : 'Black'} ${ROLE_NAME[piece.role]}` : 'empty'}`}
+                  onPointerDown={(e) => {
+                    handleOnlinePointerDown(e, sq);
+                  }}
                   onClick={() => {
+                    const suppressed = justDraggedRef.current;
+                    if (suppressed !== null) {
+                      justDraggedRef.current = null;
+                      if (suppressed.from === sq || suppressed.to === sq) {
+                        return;
+                      }
+                    }
                     handleSquareClick(sq);
                   }}
                 >
@@ -662,6 +834,16 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
                   Cancel
                 </button>
               </div>
+            </div>
+          )}
+
+          {onlineDrag?.moved === true && (
+            <div
+              className="drag-ghost"
+              style={{ left: onlineDrag.x, top: onlineDrag.y }}
+              aria-hidden="true"
+            >
+              <ChessPiece color={onlineDrag.piece.color} role={onlineDrag.piece.role} />
             </div>
           )}
 
