@@ -610,7 +610,7 @@ export class ChessSceneController {
 
     // 4. Active 5-stage volumetric golden reveal VFX
     if (this.activeReveal !== null) {
-      this.activeReveal.update(nowMs);
+      this.activeReveal.update(performance.now());
       if (this.activeReveal.isDone()) {
         this.activeReveal.dispose();
         this.activeReveal = null;

@@ -28,7 +28,7 @@ export function createMaterialLibrary(
   let darkSet = tex.emeraldMarble;
   let frameSet = tex.mahoganyWood;
   let groutColor = 0x16221c;
-  let brassColor = 0xd6b15c;
+  let brassColor = 0xcfa242;
   let coordBg = '#3b1c12';
   let coordInk = '#d9ba6a';
   let tableColor = 0x563826;
@@ -127,7 +127,7 @@ export function createMaterialLibrary(
 
   // Burnished Brass collars, rings, finials, bridle, cross, corner brackets
   const brass = new THREE.MeshStandardMaterial({
-    color: themeId === 'obsidian-brass' ? 0xd2a94e : 0xcfa242,
+    color: brassColor,
     bumpMap: tex.brushedBrassBump,
     bumpScale: 0.008,
     roughnessMap: tex.brushedBrassRoughness,

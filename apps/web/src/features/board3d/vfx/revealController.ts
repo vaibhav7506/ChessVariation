@@ -78,7 +78,7 @@ export function startRevealVfx(params: {
 }): ActiveRevealHandle {
   const { scene, square, color, isCapture, reducedMotion, geos, mats, tex, targetQueenGroup } = params;
   const { x, z } = squareToWorldXZ(square);
-  const startMs = performance.now();
+  let startMs: number | null = null;
   const root = new THREE.Group();
   root.position.set(x, 0.0, z);
   scene.add(root);
@@ -142,6 +142,7 @@ export function startRevealVfx(params: {
       isDone: () => done,
       update(nowMs: number) {
         if (done) return;
+        if (startMs === null) startMs = nowMs;
         const p = (nowMs - startMs) / REDUCED_MOTION_MS;
         if (p >= 1) {
           finishAndCleanup();
@@ -204,7 +205,7 @@ export function startRevealVfx(params: {
   localGeos.push(waveGeo);
   localMats.push(wave1Mat, wave2Mat);
 
-  let prevMs = startMs;
+  let prevMs: number | null = null;
 
   // ---------- 3. Capture-while-hidden golden fracture burst (~450ms) ----------
   if (isCapture) {
@@ -212,6 +213,8 @@ export function startRevealVfx(params: {
       isDone: () => done,
       update(nowMs: number) {
         if (done) return;
+        if (startMs === null) startMs = nowMs;
+        if (prevMs === null) prevMs = nowMs;
         const dt = Math.min(0.05, Math.max(0, (nowMs - prevMs) / 1000));
         prevMs = nowMs;
         const t = (nowMs - startMs) / CAPTURE_BURST_MS;
@@ -307,6 +310,8 @@ export function startRevealVfx(params: {
     isDone: () => done,
     update(nowMs: number) {
       if (done) return;
+      if (startMs === null) startMs = nowMs;
+      if (prevMs === null) prevMs = nowMs;
       const elapsed = nowMs - startMs;
       const dt = Math.min(0.05, Math.max(0, (nowMs - prevMs) / 1000));
       prevMs = nowMs;

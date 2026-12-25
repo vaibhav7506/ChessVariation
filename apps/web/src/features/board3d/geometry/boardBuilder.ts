@@ -187,7 +187,7 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
 
   const eastRail = new THREE.Mesh(railLabelGeo, ranksRailMat);
   eastRail.rotation.x = -Math.PI / 2;
-  eastRail.rotation.z = Math.PI / 2;
+  eastRail.rotation.z = -Math.PI / 2;
   eastRail.position.set(4.38, 0.036, 0);
   root.add(eastRail);
 
