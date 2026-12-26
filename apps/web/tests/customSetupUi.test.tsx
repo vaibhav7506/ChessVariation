@@ -29,13 +29,13 @@ describe('Custom Setup UI & Variable-Size Board (C3)', () => {
 
     expect(screen.getByTestId('custom-game-view')).toBeInTheDocument();
     // Header view switcher stays visible in Custom mode (falls back to 2D cleanly in jsdom)
-    expect(screen.getByRole('combobox', { name: 'Board view mode' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Board view' })).toBeInTheDocument();
     expect(screen.getByRole('grid', { name: /Custom 6 by 6 chess board/i })).toBeInTheDocument();
 
     // Make a legal pawn move on the 6x6 board (pawns start on rank 2: c2 -> c3)
     await user.click(screen.getByRole('gridcell', { name: /^c2,/ }));
     await user.click(screen.getByRole('gridcell', { name: /^c3,/ }));
-    expect(screen.getByRole('listitem')).toHaveTextContent(/1\.\s*c3/);
+    expect(screen.getByRole('row', { name: /1\.\s*c3/ })).toBeInTheDocument();
 
     // Resign flow ends the game cleanly
     await user.click(screen.getByRole('button', { name: 'Resign' }));

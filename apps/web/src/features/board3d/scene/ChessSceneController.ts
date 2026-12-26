@@ -407,7 +407,9 @@ export class ChessSceneController {
       this.piecesById.clear();
     }
 
-    const scale = Math.max(nextDims.width, nextDims.height) / 8;
+    const maxDim = Math.max(nextDims.width, nextDims.height);
+    const scale =
+      maxDim === 8 ? 1 : maxDim > 8 ? (maxDim / 8) * 1.07 : (maxDim + 2.6) / 10.6;
     const targetAz = state.flipped ? Math.PI : 0;
     const targetPitch =
       state.cameraMode === 'top-down'

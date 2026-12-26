@@ -3,10 +3,21 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useGame } from '../game/GameContext.js';
 import { describeRevealReason } from '../game/gameReducer.js';
 
-export function MoveList() {
+export interface MoveListProps {
+  readonly history?: readonly { readonly san: string }[];
+  readonly revealEvents?: readonly RevealEvent[];
+  readonly reviewOpen?: boolean;
+}
+
+export function MoveList({
+  history: historyProp,
+  revealEvents: revealEventsProp,
+  reviewOpen: reviewOpenProp,
+}: MoveListProps = {}) {
   const { snapshot } = useGame();
-  const { history } = snapshot.view;
-  const { revealEvents, review } = snapshot;
+  const history = historyProp ?? snapshot.view.history;
+  const revealEvents = revealEventsProp ?? snapshot.revealEvents;
+  const isReviewOpen = reviewOpenProp ?? snapshot.review.open;
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -39,7 +50,7 @@ export function MoveList() {
   }, [sheetOpen]);
 
   // During review, ReviewPanel hosts the single unified clickable move list.
-  if (review.open) {
+  if (isReviewOpen) {
     return null;
   }
 

@@ -1,12 +1,18 @@
 import {
   algebraicToSquare,
+  DEFAULT_BOARD_DIMS,
   fileOf,
   findKingSquare,
   makeSquare,
   parseFen,
+  parseUciDims,
   rankOf,
   squareToAlgebraic,
+  type BoardDims,
+  type MoveClassification,
+  type Piece,
   type PieceId,
+  type RevealEvent,
   type Square,
 } from '@hidden-queen/engine';
 import {
@@ -15,6 +21,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { PromotionPicker } from '../../../components/PromotionPicker.js';
 import { useGame } from '../../../game/GameContext.js';
@@ -38,6 +45,324 @@ export interface Board3DProps {
   readonly cameraMode: 'perspective' | 'top-down';
   readonly replayTrigger: number;
   readonly onFallbackTo2D: () => void;
+}
+
+export interface Board3DReviewOverlay {
+  readonly playedUci: string;
+  readonly bestMoveUci: string | null;
+  readonly classification: MoveClassification;
+  readonly showPreMoveBoard: boolean;
+}
+
+export interface Board3DViewportProps {
+  readonly dims?: BoardDims;
+  readonly board: readonly (Piece | null)[];
+  readonly flipped: boolean;
+  readonly themeId: Board3DThemeId;
+  readonly cameraMode: 'perspective' | 'top-down';
+  readonly highlights: Board3DHighlightState;
+  readonly reducedMotion?: boolean;
+  readonly moveCount: number;
+  readonly lastMoveFrom: Square | null;
+  readonly lastMoveTo: Square | null;
+  readonly latestRevealEvent?: RevealEvent | null;
+  readonly replayTrigger?: number;
+  readonly reviewOverlay?: Board3DReviewOverlay | null;
+  readonly onSquareClick: (sq: Square) => void;
+  readonly onDragMove: (from: Square, to: Square) => void;
+  readonly onContextMenu?: (() => void) | undefined;
+  readonly onFallbackTo2D: () => void;
+  readonly testId?: string;
+  readonly children?: ReactNode;
+}
+
+/**
+ * Single shared Three.js 3D WebGL viewport for Standard, Hidden Queen, and
+ * Custom (4x4..12x12) boards — owns controller lifecycle, GPU disposal, and
+ * projected SVG review arrows + classification destination badges.
+ */
+export function Board3DViewport({
+  dims = DEFAULT_BOARD_DIMS,
+  board,
+  flipped,
+  themeId,
+  cameraMode,
+  highlights,
+  reducedMotion: reducedMotionProp,
+  moveCount,
+  lastMoveFrom,
+  lastMoveTo,
+  latestRevealEvent = null,
+  replayTrigger = 0,
+  reviewOverlay = null,
+  onSquareClick,
+  onDragMove,
+  onContextMenu,
+  onFallbackTo2D,
+  testId = 'board-3d',
+  children,
+}: Board3DViewportProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<ChessSceneController | null>(null);
+  const reviewSvgRef = useRef<SVGSVGElement>(null);
+  const playedLineRef = useRef<SVGLineElement>(null);
+  const bestLineRef = useRef<SVGLineElement>(null);
+  const badgeGroupRef = useRef<SVGGElement>(null);
+  const badgeCircleRef = useRef<SVGCircleElement>(null);
+  const badgeTextRef = useRef<SVGTextElement>(null);
+  const systemReduced = usePrefersReducedMotion();
+  const reducedMotion = reducedMotionProp ?? systemReduced;
+
+  const clickHandlerRef = useRef(onSquareClick);
+  const dragHandlerRef = useRef(onDragMove);
+  useEffect(() => {
+    clickHandlerRef.current = onSquareClick;
+    dragHandlerRef.current = onDragMove;
+  });
+
+  const parseOverlayUci = (
+    uci: string | null | undefined,
+  ): { readonly uci: string; readonly fromSq: Square; readonly toSq: Square } | null => {
+    if (uci === null || uci === undefined || uci.length < 4) return null;
+    try {
+      const parsed = parseUciDims(uci, dims);
+      return { uci, fromSq: parsed.from, toSq: parsed.to };
+    } catch {
+      return null;
+    }
+  };
+
+  const reviewPlayed = reviewOverlay !== null ? parseOverlayUci(reviewOverlay.playedUci) : null;
+  const reviewBest =
+    reviewOverlay?.showPreMoveBoard === true ? parseOverlayUci(reviewOverlay.bestMoveUci) : null;
+  const showDifferentBest = reviewBest !== null && reviewBest.uci !== reviewPlayed?.uci;
+
+  const syncReviewSvgRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    syncReviewSvgRef.current = () => {
+      const ctrl = controllerRef.current;
+      const svg = reviewSvgRef.current;
+      if (ctrl === null || svg === null || reviewOverlay === null) return;
+      const { width, height } = ctrl.getViewportSize();
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+      const strokeW = Math.max(4, Math.min(9, width * 0.013));
+      const playedEl = playedLineRef.current;
+      if (playedEl !== null && reviewPlayed !== null) {
+        const a = ctrl.projectSquareToPx(reviewPlayed.fromSq, 0.08);
+        const b = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.08);
+        if (a !== null && b !== null) {
+          playedEl.setAttribute('x1', a.x.toFixed(1));
+          playedEl.setAttribute('y1', a.y.toFixed(1));
+          playedEl.setAttribute('x2', b.x.toFixed(1));
+          playedEl.setAttribute('y2', b.y.toFixed(1));
+          playedEl.setAttribute('stroke-width', strokeW.toFixed(1));
+        }
+      }
+
+      const bestEl = bestLineRef.current;
+      if (bestEl !== null && showDifferentBest) {
+        const a = ctrl.projectSquareToPx(reviewBest.fromSq, 0.08);
+        const b = ctrl.projectSquareToPx(reviewBest.toSq, 0.08);
+        if (a !== null && b !== null) {
+          bestEl.setAttribute('x1', a.x.toFixed(1));
+          bestEl.setAttribute('y1', a.y.toFixed(1));
+          bestEl.setAttribute('x2', b.x.toFixed(1));
+          bestEl.setAttribute('y2', b.y.toFixed(1));
+          bestEl.setAttribute('stroke-width', strokeW.toFixed(1));
+        }
+      }
+
+      const badgeGroup = badgeGroupRef.current;
+      const badgeCircle = badgeCircleRef.current;
+      const badgeText = badgeTextRef.current;
+      if (
+        badgeGroup !== null &&
+        badgeCircle !== null &&
+        badgeText !== null &&
+        !reviewOverlay.showPreMoveBoard &&
+        reviewPlayed !== null
+      ) {
+        const dest = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.14);
+        if (dest !== null) {
+          const r = Math.max(10, Math.min(16, width * 0.025));
+          const offset = r * 1.15;
+          const cx = Math.min(width - r - 4, Math.max(r + 4, dest.x + offset));
+          const cy = Math.min(height - r - 4, Math.max(r + 4, dest.y - offset));
+          const sym = CLASS_BADGE_SYMBOL[reviewOverlay.classification];
+          badgeCircle.setAttribute('cx', cx.toFixed(1));
+          badgeCircle.setAttribute('cy', cy.toFixed(1));
+          badgeCircle.setAttribute('r', r.toFixed(1));
+          badgeCircle.setAttribute('stroke-width', Math.max(1.8, r * 0.16).toFixed(1));
+          badgeText.setAttribute('x', cx.toFixed(1));
+          badgeText.setAttribute('y', (cy + r * 0.36).toFixed(1));
+          badgeText.setAttribute('font-size', (sym.length > 1 ? r * 0.92 : r * 1.15).toFixed(1));
+        }
+      }
+    };
+    syncReviewSvgRef.current();
+  });
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (host === null) return;
+    let ctrl: ChessSceneController;
+    try {
+      ctrl = new ChessSceneController(host, themeId, {
+        onSquareClick(sq) {
+          clickHandlerRef.current(sq);
+        },
+        onDragMove(from, to) {
+          dragHandlerRef.current(from, to);
+        },
+        onContextLost() {
+          onFallbackTo2D();
+        },
+      });
+    } catch {
+      onFallbackTo2D();
+      return;
+    }
+    controllerRef.current = ctrl;
+    ctrl.setOnRender(() => {
+      syncReviewSvgRef.current();
+    });
+    return () => {
+      ctrl.setOnRender(null);
+      ctrl.dispose();
+      controllerRef.current = null;
+    };
+    // Intentionally mount once; theme/camera/dims sync via `syncState`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const ctrl = controllerRef.current;
+    if (ctrl === null) return;
+    ctrl.syncState({
+      dims,
+      board,
+      flipped,
+      themeId,
+      cameraMode,
+      highlights,
+      reducedMotion,
+      moveCount,
+      lastMoveFrom,
+      lastMoveTo,
+      latestRevealEvent,
+      replayTrigger,
+    });
+  }, [
+    board,
+    cameraMode,
+    dims,
+    flipped,
+    highlights,
+    lastMoveFrom,
+    lastMoveTo,
+    latestRevealEvent,
+    moveCount,
+    reducedMotion,
+    replayTrigger,
+    themeId,
+  ]);
+
+  return (
+    <div className="board-wrap board3d-wrap" data-testid={testId}>
+      <div
+        ref={hostRef}
+        className="board3d-canvas-host"
+        onContextMenu={(e) => {
+          if (onContextMenu !== undefined) {
+            e.preventDefault();
+            onContextMenu();
+          }
+        }}
+      />
+
+      {reviewOverlay !== null && (reviewPlayed !== null || reviewBest !== null) && (() => {
+        const playedColor = CLASS_COLOR[reviewOverlay.classification];
+        const badgeSymbol = CLASS_BADGE_SYMBOL[reviewOverlay.classification];
+        return (
+          <svg
+            ref={reviewSvgRef}
+            className="board3d-review-overlay"
+            viewBox="0 0 600 600"
+            aria-hidden="true"
+          >
+            <defs>
+              <marker
+                id="hq3d-played-arrow-head"
+                markerWidth="3"
+                markerHeight="3"
+                refX="2.1"
+                refY="1.5"
+                orient="auto"
+              >
+                <polygon points="0 0, 3 1.5, 0 3" fill={playedColor} />
+              </marker>
+              <marker
+                id="hq3d-best-arrow-head"
+                markerWidth="3"
+                markerHeight="3"
+                refX="2.1"
+                refY="1.5"
+                orient="auto"
+              >
+                <polygon points="0 0, 3 1.5, 0 3" fill="#1f6f3b" />
+              </marker>
+            </defs>
+            {reviewPlayed !== null && (
+              <line
+                ref={playedLineRef}
+                data-arrow-kind="played"
+                stroke={playedColor}
+                strokeOpacity={showDifferentBest ? 0.58 : 0.8}
+                strokeWidth="7"
+                strokeLinecap="round"
+                markerEnd="url(#hq3d-played-arrow-head)"
+              />
+            )}
+            {showDifferentBest && (
+              <line
+                ref={bestLineRef}
+                data-arrow-kind="best"
+                stroke="#1f6f3b"
+                strokeOpacity="0.9"
+                strokeWidth="7"
+                strokeLinecap="round"
+                markerEnd="url(#hq3d-best-arrow-head)"
+              />
+            )}
+            {!reviewOverlay.showPreMoveBoard && reviewPlayed !== null && (
+              <g ref={badgeGroupRef} data-testid="review-dest-badge">
+                <circle
+                  ref={badgeCircleRef}
+                  r="13"
+                  fill={playedColor}
+                  stroke="#ffffff"
+                  strokeWidth="2.2"
+                />
+                <text
+                  ref={badgeTextRef}
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize={badgeSymbol.length > 1 ? '12' : '15'}
+                  fontWeight="800"
+                  fontFamily="ui-sans-serif, system-ui, sans-serif"
+                >
+                  {badgeSymbol}
+                </text>
+              </g>
+            )}
+          </svg>
+        );
+      })()}
+
+      {children}
+    </div>
+  );
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -100,15 +425,7 @@ export function Board3D({
   // Enforce PlayerView-only contract at runtime.
   assertPlayerViewFor3D(view);
 
-  const hostRef = useRef<HTMLDivElement>(null);
-  const controllerRef = useRef<ChessSceneController | null>(null);
   const squareRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const reviewSvgRef = useRef<SVGSVGElement>(null);
-  const playedLineRef = useRef<SVGLineElement>(null);
-  const bestLineRef = useRef<SVGLineElement>(null);
-  const badgeGroupRef = useRef<SVGGElement>(null);
-  const badgeCircleRef = useRef<SVGCircleElement>(null);
-  const badgeTextRef = useRef<SVGTextElement>(null);
   const reducedMotion = usePrefersReducedMotion();
 
   const [premovePick, setPremovePick] = useState<{
@@ -434,171 +751,29 @@ export function Board3D({
     review.showBestMove &&
     reviewMove.fenBefore !== undefined;
 
-  const parseUciSquares = (
-    uci: string | null | undefined,
-  ): { readonly uci: string; readonly fromSq: Square; readonly toSq: Square } | null => {
-    if (uci === null || uci === undefined || uci.length < 4) return null;
-    try {
-      return {
-        uci,
-        fromSq: algebraicToSquare(uci.slice(0, 2)),
-        toSq: algebraicToSquare(uci.slice(2, 4)),
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  const reviewPlayed =
-    sandbox === null && reviewMove !== null ? parseUciSquares(reviewMove.uci) : null;
-  const reviewBest =
-    sandbox === null && showPreMoveBoard ? parseUciSquares(reviewMove.bestMoveUci) : null;
-  const showDifferentBest =
-    reviewBest !== null && reviewBest.uci !== reviewPlayed?.uci;
-
-  const syncReviewSvgRef = useRef<() => void>(() => undefined);
-  useEffect(() => {
-    syncReviewSvgRef.current = () => {
-      const ctrl = controllerRef.current;
-      const svg = reviewSvgRef.current;
-      if (ctrl === null || svg === null) return;
-      const { width, height } = ctrl.getViewportSize();
-      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-
-      const strokeW = Math.max(4, Math.min(9, width * 0.013));
-      const playedEl = playedLineRef.current;
-      if (playedEl !== null && reviewPlayed !== null) {
-        const a = ctrl.projectSquareToPx(reviewPlayed.fromSq, 0.08);
-        const b = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.08);
-        if (a !== null && b !== null) {
-          playedEl.setAttribute('x1', a.x.toFixed(1));
-          playedEl.setAttribute('y1', a.y.toFixed(1));
-          playedEl.setAttribute('x2', b.x.toFixed(1));
-          playedEl.setAttribute('y2', b.y.toFixed(1));
-          playedEl.setAttribute('stroke-width', strokeW.toFixed(1));
+  const reviewOverlay: Board3DReviewOverlay | null =
+    sandbox === null && reviewMove !== null
+      ? {
+          playedUci: reviewMove.uci,
+          bestMoveUci: reviewMove.bestMoveUci,
+          classification: reviewMove.classification,
+          showPreMoveBoard,
         }
-      }
+      : null;
 
-      const bestEl = bestLineRef.current;
-      if (bestEl !== null && showDifferentBest) {
-        const a = ctrl.projectSquareToPx(reviewBest.fromSq, 0.08);
-        const b = ctrl.projectSquareToPx(reviewBest.toSq, 0.08);
-        if (a !== null && b !== null) {
-          bestEl.setAttribute('x1', a.x.toFixed(1));
-          bestEl.setAttribute('y1', a.y.toFixed(1));
-          bestEl.setAttribute('x2', b.x.toFixed(1));
-          bestEl.setAttribute('y2', b.y.toFixed(1));
-          bestEl.setAttribute('stroke-width', strokeW.toFixed(1));
+  const resolvedRevealEvent =
+    reviewMove?.revealedOnThisMove === true
+      ? {
+          ply: reviewMove.ply,
+          color: reviewMove.color,
+          pieceId: reviewMove.revealedPieceId ?? ('none' as PieceId),
+          square:
+            reviewMove.uci.length >= 4
+              ? algebraicToSquare(reviewMove.uci.slice(2, 4))
+              : 0,
+          reason: reviewMove.revealReason ?? 'queen-move',
         }
-      }
-
-      const badgeGroup = badgeGroupRef.current;
-      const badgeCircle = badgeCircleRef.current;
-      const badgeText = badgeTextRef.current;
-      if (
-        badgeGroup !== null &&
-        badgeCircle !== null &&
-        badgeText !== null &&
-        !showPreMoveBoard &&
-        reviewPlayed !== null &&
-        reviewMove !== null
-      ) {
-        const dest = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.14);
-        if (dest !== null) {
-          const r = Math.max(10, Math.min(16, width * 0.025));
-          const offset = r * 1.15;
-          const cx = Math.min(width - r - 4, Math.max(r + 4, dest.x + offset));
-          const cy = Math.min(height - r - 4, Math.max(r + 4, dest.y - offset));
-          const sym = CLASS_BADGE_SYMBOL[reviewMove.classification];
-          badgeCircle.setAttribute('cx', cx.toFixed(1));
-          badgeCircle.setAttribute('cy', cy.toFixed(1));
-          badgeCircle.setAttribute('r', r.toFixed(1));
-          badgeCircle.setAttribute('stroke-width', Math.max(1.8, r * 0.16).toFixed(1));
-          badgeText.setAttribute('x', cx.toFixed(1));
-          badgeText.setAttribute('y', (cy + r * 0.36).toFixed(1));
-          badgeText.setAttribute('font-size', (sym.length > 1 ? r * 0.92 : r * 1.15).toFixed(1));
-        }
-      }
-    };
-    syncReviewSvgRef.current();
-  });
-
-  // Mount Three.js controller once (safe cleanup disposes every GPU resource).
-  useEffect(() => {
-    const host = hostRef.current;
-    if (host === null) return;
-    let ctrl: ChessSceneController;
-    try {
-      ctrl = new ChessSceneController(host, themeId, {
-        onSquareClick(sq) {
-          clickHandlerRef.current(sq);
-        },
-        onDragMove(from, to) {
-          dragHandlerRef.current(from, to);
-        },
-        onContextLost() {
-          onFallbackTo2D();
-        },
-      });
-    } catch {
-      onFallbackTo2D();
-      return;
-    }
-    controllerRef.current = ctrl;
-    ctrl.setOnRender(() => {
-      syncReviewSvgRef.current();
-    });
-    return () => {
-      ctrl.setOnRender(null);
-      ctrl.dispose();
-      controllerRef.current = null;
-    };
-    // Intentionally mount once; theme/camera changes sync through `syncState`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Push PlayerView updates into the scene controller
-  useEffect(() => {
-    const ctrl = controllerRef.current;
-    if (ctrl === null) return;
-    ctrl.syncState({
-      board: displayedBoard,
-      flipped: effectiveFlipped,
-      themeId,
-      cameraMode,
-      highlights,
-      reducedMotion,
-      moveCount: view.moveCount,
-      lastMoveFrom,
-      lastMoveTo,
-      latestRevealEvent: reviewMove?.revealedOnThisMove === true
-        ? {
-            ply: reviewMove.ply,
-            color: reviewMove.color,
-            pieceId: reviewMove.revealedPieceId ?? ('none' as PieceId),
-            square:
-              reviewMove.uci.length >= 4
-                ? algebraicToSquare(reviewMove.uci.slice(2, 4))
-                : 0,
-            reason: reviewMove.revealReason ?? 'queen-move',
-          }
-        : latestRevealEvent,
-      replayTrigger,
-    });
-  }, [
-    cameraMode,
-    displayedBoard,
-    effectiveFlipped,
-    highlights,
-    lastMoveFrom,
-    lastMoveTo,
-    latestRevealEvent,
-    reducedMotion,
-    replayTrigger,
-    reviewMove,
-    themeId,
-    view.moveCount,
-  ]);
+      : latestRevealEvent;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, sq: Square) => {
     const f = fileOf(sq);
@@ -637,97 +812,35 @@ export function Board3D({
       : null;
 
   return (
-    <div className="board-wrap board3d-wrap" data-testid="board-3d">
-      <div
-        ref={hostRef}
-        className="board3d-canvas-host"
-        onContextMenu={(e) => {
-          if (canPremove && premove !== null) {
-            e.preventDefault();
-            setPremovePick(null);
-            dispatch({ type: 'cancel-premove' });
-          }
-        }}
-      />
-
-      {sandbox === null && reviewMove !== null && (reviewPlayed !== null || reviewBest !== null) && (() => {
-        const playedColor = CLASS_COLOR[reviewMove.classification];
-        const badgeSymbol = CLASS_BADGE_SYMBOL[reviewMove.classification];
-        return (
-          <svg
-            ref={reviewSvgRef}
-            className="board3d-review-overlay"
-            viewBox="0 0 600 600"
-            aria-hidden="true"
-          >
-            <defs>
-              <marker
-                id="hq3d-played-arrow-head"
-                markerWidth="3"
-                markerHeight="3"
-                refX="2.1"
-                refY="1.5"
-                orient="auto"
-              >
-                <polygon points="0 0, 3 1.5, 0 3" fill={playedColor} />
-              </marker>
-              <marker
-                id="hq3d-best-arrow-head"
-                markerWidth="3"
-                markerHeight="3"
-                refX="2.1"
-                refY="1.5"
-                orient="auto"
-              >
-                <polygon points="0 0, 3 1.5, 0 3" fill="#1f6f3b" />
-              </marker>
-            </defs>
-            {reviewPlayed !== null && (
-              <line
-                ref={playedLineRef}
-                data-arrow-kind="played"
-                stroke={playedColor}
-                strokeOpacity={showDifferentBest ? 0.58 : 0.8}
-                strokeWidth="7"
-                strokeLinecap="round"
-                markerEnd="url(#hq3d-played-arrow-head)"
-              />
-            )}
-            {showDifferentBest && (
-              <line
-                ref={bestLineRef}
-                data-arrow-kind="best"
-                stroke="#1f6f3b"
-                strokeOpacity="0.9"
-                strokeWidth="7"
-                strokeLinecap="round"
-                markerEnd="url(#hq3d-best-arrow-head)"
-              />
-            )}
-            {!showPreMoveBoard && reviewPlayed !== null && (
-              <g ref={badgeGroupRef} data-testid="review-dest-badge">
-                <circle
-                  ref={badgeCircleRef}
-                  r="13"
-                  fill={playedColor}
-                  stroke="#ffffff"
-                  strokeWidth="2.2"
-                />
-                <text
-                  ref={badgeTextRef}
-                  textAnchor="middle"
-                  fill="#ffffff"
-                  fontSize={badgeSymbol.length > 1 ? '12' : '15'}
-                  fontWeight="800"
-                  fontFamily="ui-sans-serif, system-ui, sans-serif"
-                >
-                  {badgeSymbol}
-                </text>
-              </g>
-            )}
-          </svg>
-        );
-      })()}
+    <Board3DViewport
+      board={displayedBoard}
+      flipped={effectiveFlipped}
+      themeId={themeId}
+      cameraMode={cameraMode}
+      highlights={highlights}
+      reducedMotion={reducedMotion}
+      moveCount={view.moveCount}
+      lastMoveFrom={lastMoveFrom}
+      lastMoveTo={lastMoveTo}
+      latestRevealEvent={resolvedRevealEvent}
+      replayTrigger={replayTrigger}
+      reviewOverlay={reviewOverlay}
+      onSquareClick={(sq) => {
+        clickHandlerRef.current(sq);
+      }}
+      onDragMove={(from, to) => {
+        dragHandlerRef.current(from, to);
+      }}
+      onContextMenu={
+        canPremove && premove !== null
+          ? () => {
+              setPremovePick(null);
+              dispatch({ type: 'cancel-premove' });
+            }
+          : undefined
+      }
+      onFallbackTo2D={onFallbackTo2D}
+    >
 
       {/* Keyboard- & screen-reader-accessible board grid synced with the 3D scene */}
       <div
@@ -812,7 +925,7 @@ export function Board3D({
           </div>
         </div>
       )}
-    </div>
+    </Board3DViewport>
   );
 }
 

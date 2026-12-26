@@ -6,7 +6,19 @@ import { ChessPiece } from './PieceSprite.js';
 
 const CHOICES: readonly PromotionRole[] = ['q', 'r', 'b', 'n'];
 
-export function PromotionPicker({ color }: { readonly color: Color }) {
+export interface PromotionPickerProps {
+  readonly color: Color;
+  readonly title?: string;
+  readonly onChoose?: (role: PromotionRole) => void;
+  readonly onCancel?: () => void;
+}
+
+export function PromotionPicker({
+  color,
+  title = 'Choose promotion piece',
+  onChoose,
+  onCancel,
+}: PromotionPickerProps) {
   const { dispatch } = useGame();
   const firstBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -15,14 +27,15 @@ export function PromotionPicker({ color }: { readonly color: Color }) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        dispatch({ type: 'cancel-promotion' });
+        if (onCancel !== undefined) onCancel();
+        else dispatch({ type: 'cancel-promotion' });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [dispatch]);
+  }, [dispatch, onCancel]);
 
   return (
     <div className="promotion-backdrop">
@@ -33,7 +46,7 @@ export function PromotionPicker({ color }: { readonly color: Color }) {
         aria-labelledby="promotion-dialog-title"
       >
         <p id="promotion-dialog-title" className="promotion-title">
-          Choose promotion piece
+          {title}
         </p>
         <div className="promotion-choices">
           {CHOICES.map((role, index) => (
@@ -43,11 +56,14 @@ export function PromotionPicker({ color }: { readonly color: Color }) {
               type="button"
               className="promotion-btn"
               onClick={() => {
-                dispatch({
-                  type: 'choose-promotion',
-                  role,
-                  now: Date.now(),
-                });
+                if (onChoose !== undefined) onChoose(role);
+                else {
+                  dispatch({
+                    type: 'choose-promotion',
+                    role,
+                    now: Date.now(),
+                  });
+                }
               }}
             >
               <ChessPiece color={color} role={role} />
@@ -59,7 +75,8 @@ export function PromotionPicker({ color }: { readonly color: Color }) {
           type="button"
           className="btn btn-sm"
           onClick={() => {
-            dispatch({ type: 'cancel-promotion' });
+            if (onCancel !== undefined) onCancel();
+            else dispatch({ type: 'cancel-promotion' });
           }}
         >
           Cancel

@@ -1,18 +1,35 @@
 import { useState, type SyntheticEvent } from 'react';
 import { useGame } from '../game/GameContext.js';
 
-export function KeyboardMoveInput() {
+export interface KeyboardMoveInputProps {
+  readonly disabled?: boolean;
+  readonly sanError?: string | null;
+  readonly placeholder?: string;
+  readonly onSubmitSan?: (san: string) => void;
+}
+
+export function KeyboardMoveInput({
+  disabled,
+  sanError,
+  placeholder = 'e.g. e4, Nf3, O-O',
+  onSubmitSan,
+}: KeyboardMoveInputProps = {}) {
   const { snapshot, dispatch } = useGame();
   const [text, setText] = useState('');
   const isFinished =
-    snapshot.timeoutWinner !== null || snapshot.view.status.status !== 'ongoing';
+    disabled ?? (snapshot.timeoutWinner !== null || snapshot.view.status.status !== 'ongoing');
+  const activeError = sanError !== undefined ? sanError : snapshot.sanError;
 
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isFinished) {
       return;
     }
-    dispatch({ type: 'submit-san', san: text, now: Date.now() });
+    if (onSubmitSan !== undefined) {
+      onSubmitSan(text);
+    } else {
+      dispatch({ type: 'submit-san', san: text, now: Date.now() });
+    }
     setText('');
   };
 
@@ -29,7 +46,7 @@ export function KeyboardMoveInput() {
           id="san-move-input"
           type="text"
           className="san-input"
-          placeholder="e.g. e4, Nf3, O-O"
+          placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
           disabled={isFinished}
@@ -42,9 +59,9 @@ export function KeyboardMoveInput() {
           Play
         </button>
       </form>
-      {snapshot.sanError !== null && (
+      {activeError !== null && (
         <p className="san-error" role="alert">
-          {snapshot.sanError}
+          {activeError}
         </p>
       )}
       <p className="help-text san-help-text">

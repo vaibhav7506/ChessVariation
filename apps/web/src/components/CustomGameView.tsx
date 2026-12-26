@@ -19,7 +19,8 @@ import {
   type Color,
   type CustomGameReviewReport,
   type CustomSetup,
-  type PieceRole,
+  type MoveClassification,
+  type PieceId,
   type PromotionRole,
   type Square,
   type VariableGameState,
@@ -35,12 +36,16 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
-  type SubmitEvent,
 } from 'react';
-import type { Board3DThemeId, BoardViewMode } from '../features/board3d/types.js';
+import type {
+  Board3DHighlightState,
+  Board3DThemeId,
+  BoardViewMode,
+} from '../features/board3d/types.js';
 import { cpToWhiteWinProb01, formatEvalLabel } from '../game/evalBar.js';
-import type { ClockConfig } from '../game/gameTypes.js';
+import type { ClockConfig, ClockState } from '../game/gameTypes.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
+import { CLASS_BADGE_SYMBOL, CLASS_COLOR, CLASS_LABEL } from '../game/reviewMeta.js';
 import {
   getSharedSoundEngine,
   loadSoundEnabled,
@@ -49,15 +54,29 @@ import {
   saveSoundVolume,
 } from '../shared/audio/soundEngine.js';
 import type { EngineWorkerRequest, EngineWorkerResponse } from '../workers/engineWorker.js';
+import { CapturedPieces } from './CapturedPieces.js';
+import { ClassificationIcon } from './ClassificationIcon.js';
+import { Clock } from './Clock.js';
 import {
   CUSTOM_BOT_DIFFICULTIES,
   DEFAULT_CUSTOM_BOT_DIFFICULTY,
   type CustomOpponentConfig,
 } from './CustomSetupEditor.js';
 import { EvalBar } from './EvalBar.js';
+import { SoundControlRow } from './GameControls.js';
+import { KeyboardMoveInput } from './KeyboardMoveInput.js';
+import { MoveList } from './MoveList.js';
 import { ChessPiece } from './PieceSprite.js';
+import { PromotionPicker } from './PromotionPicker.js';
 
-const LazyCustomBoard3D = lazy(() => import('../features/board3d/components/CustomBoard3D.js'));
+const LazyBoard3DViewport = lazy(() =>
+  import('../features/board3d/components/Board3D.js').then((m) => ({
+    default: m.Board3DViewport,
+  })),
+);
+
+const EMPTY_SQ_SET = new Set<Square>();
+const EMPTY_ID_SET = new Set<PieceId>();
 
 export interface CustomGameViewProps {
   readonly setup: CustomSetup;
@@ -78,25 +97,12 @@ const DEFAULT_OPPONENT: CustomOpponentConfig = {
   botTimeLimitMs: 1100,
 };
 
-const MAT_VAL: Record<PieceRole, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-
-function formatClockMs(ms: number): string {
-  const safe = Math.max(0, Math.ceil(ms / 1000));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function classifyDelta(deltaCp: number, isBest: boolean): {
-  label: string;
-  color: string;
-  symbol: string;
-} {
-  if (isBest || deltaCp >= -35) return { label: 'Best', color: '#1f6f3b', symbol: '✓' };
-  if (deltaCp >= -90) return { label: 'Good', color: '#4d6b3c', symbol: '○' };
-  if (deltaCp >= -190) return { label: 'Inaccuracy', color: '#a67410', symbol: '?!' };
-  if (deltaCp >= -360) return { label: 'Mistake', color: '#b85014', symbol: '?' };
-  return { label: 'Blunder', color: '#a62626', symbol: '??' };
+function classifyDelta(deltaCp: number, isBest: boolean): MoveClassification {
+  if (isBest || deltaCp >= -35) return 'best';
+  if (deltaCp >= -90) return 'good';
+  if (deltaCp >= -190) return 'inaccuracy';
+  if (deltaCp >= -360) return 'mistake';
+  return 'blunder';
 }
 
 export function CustomGameView({
@@ -119,7 +125,6 @@ export function CustomGameView({
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null);
   const [confirmResign, setConfirmResign] = useState(false);
   const [drawOfferFrom, setDrawOfferFrom] = useState<Color | null>(null);
-  const [sanInput, setSanInput] = useState('');
   const [sanError, setSanError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState(
     `Custom ${setup.width} by ${setup.height} game started.`,
@@ -185,17 +190,18 @@ export function CustomGameView({
     [activeReviewMove, liveState],
   );
 
-  // Material totals for clean player strip advantage badge
-  const materialDiff = useMemo(() => {
-    let w = 0;
-    let b = 0;
-    for (const p of displayedState.board) {
-      if (p === null) continue;
-      if (p.color === 'w') w += MAT_VAL[p.role];
-      else b += MAT_VAL[p.role];
-    }
-    return w - b;
-  }, [displayedState.board]);
+  const clockState: ClockState | null = useMemo(
+    () =>
+      clockConfig !== null && clockMs !== null
+        ? {
+            config: clockConfig,
+            remainingMs: clockMs,
+            running: !isFinished && !isReviewing,
+            lastTickAt: null,
+          }
+        : null,
+    [clockConfig, clockMs, isFinished, isReviewing],
+  );
 
   const diffPreset =
     CUSTOM_BOT_DIFFICULTIES.find((d) => d.id === opponent.botDifficulty) ??
@@ -451,16 +457,14 @@ export function CustomGameView({
     setDragFromSq(null);
   };
 
-  const handleSanSubmit = (e: SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const token = sanInput.trim();
+  const handleSanSubmit = (rawSan: string) => {
+    const token = rawSan.trim();
     if (token.length === 0 || isFinished || isBotTurn || isReviewing) return;
     try {
       const next = applyVariableSanMove(liveState, token);
       const last = next.history[next.history.length - 1];
       if (last !== undefined) {
         setHistoryStates((prev) => [...prev, next]);
-        setSanInput('');
         setSanError(null);
         const engine = getSharedSoundEngine();
         if (last.move.capturedPieceId !== undefined) engine.play('capture');
@@ -532,7 +536,7 @@ export function CustomGameView({
     return `${liveState.turn === 'w' ? 'White' : 'Black'} to move${inCheck ? ' — in check' : ''}`;
   })();
 
-  const reviewClass =
+  const reviewClassification: MoveClassification | null =
     activeReviewMove !== null
       ? classifyDelta(
           activeReviewMove.relativeDeltaCp,
@@ -541,15 +545,31 @@ export function CustomGameView({
       : null;
 
   const reviewOverlay =
-    activeReviewMove !== null && reviewClass !== null
+    activeReviewMove !== null && reviewClassification !== null
       ? {
-          uci: activeReviewMove.uci,
+          playedUci: activeReviewMove.uci,
           bestMoveUci: activeReviewMove.bestMoveUci,
-          color: reviewClass.color,
-          symbol: reviewClass.symbol,
-          showBest: showBestMove,
+          classification: reviewClassification,
+          showPreMoveBoard: showBestMove,
         }
       : null;
+
+  const board3DHighlights: Board3DHighlightState = useMemo(
+    () => ({
+      selectedSquare: selectedSq,
+      legalTargets: targets,
+      lastMoveFrom: lastMove?.move.from ?? null,
+      lastMoveTo: lastMove?.move.to ?? null,
+      checkSquare: !isFinished ? checkKingSq : null,
+      premoveFrom: null,
+      premoveTo: null,
+      peekSquare: null,
+      selectablePawnSquares: EMPTY_SQ_SET,
+      postGameSecretSquares: EMPTY_SQ_SET,
+      revealedQueenIds: EMPTY_ID_SET,
+    }),
+    [checkKingSq, isFinished, lastMove, selectedSq, targets],
+  );
 
   const topColor: Color = flipped ? 'w' : 'b';
   const bottomColor: Color = flipped ? 'b' : 'w';
@@ -569,50 +589,28 @@ export function CustomGameView({
     aspectRatio: `${dims.width} / ${dims.height}`,
   } as CSSProperties;
 
-  const movePairs: { num: number; w: (typeof liveState.history)[number]; b?: (typeof liveState.history)[number] }[] = [];
-  for (let i = 0; i < liveState.history.length; i += 2) {
-    const wMove = liveState.history[i];
-    if (wMove === undefined) continue;
-    const bMove = liveState.history[i + 1];
-    movePairs.push({
-      num: Math.floor(i / 2) + 1,
-      w: wMove,
-      ...(bMove !== undefined ? { b: bMove } : {}),
-    });
-  }
-
   const renderPlayerStrip = (color: Color) => {
     const active = !isFinished && !isReviewing && liveState.turn === color;
-    const cap = displayedState.capturedPieces.filter((p) => p.color !== color);
-    const adv = color === 'w' ? materialDiff : -materialDiff;
     return (
-      <div className={`player-strip${active ? ' player-strip--active' : ''}`}>
-        <div className="player-meta">
-          <span className={`player-swatch player-swatch--${color}`} aria-hidden="true" />
-          <span className="player-name">{color === 'w' ? 'White' : 'Black'}</span>
-          {opponent.type === 'bot' && color !== opponent.humanColor && (
-            <span className="badge">{diffPreset.label}</span>
-          )}
-          {active && (
-            <span className="turn-tag">{inCheck ? 'In check' : 'To move'}</span>
-          )}
-          {cap.length > 0 && (
-            <span className="captured-strip" aria-label={`Captured by ${color === 'w' ? 'White' : 'Black'}`}>
-              {cap.slice(0, 12).map((p) => (
-                <span key={p.id} className="captured-icon">
-                  <ChessPiece color={p.color} role={p.role} />
-                </span>
-              ))}
-              {cap.length > 12 && <span className="help-text mono">+{cap.length - 12}</span>}
-            </span>
-          )}
-          {adv > 0 && <span className="badge">+{adv}</span>}
+      <div className={`player-card${active ? ' player-card--active' : ''}`}>
+        <div className="player-identity">
+          <div className="player-name-row">
+            <span className={`player-swatch player-swatch--${color}`} aria-hidden="true" />
+            <span className="player-name">{color === 'w' ? 'White' : 'Black'}</span>
+            {opponent.type === 'bot' && color !== opponent.humanColor && (
+              <span className="badge">{diffPreset.label}</span>
+            )}
+            {active && (
+              <span className="turn-tag">{inCheck ? 'In check' : 'To move'}</span>
+            )}
+          </div>
+          <CapturedPieces
+            owner={color}
+            capturedPieces={displayedState.capturedPieces}
+            board={displayedState.board}
+          />
         </div>
-        {clockMs !== null && (
-          <span className={`clock mono${active ? ' clock--active' : ''}`}>
-            {formatClockMs(clockMs[color])}
-          </span>
-        )}
+        <Clock color={color} active={active} clock={clockState} />
       </div>
     );
   };
@@ -645,22 +643,57 @@ export function CustomGameView({
               </div>
             }
           >
-            <LazyCustomBoard3D
+            <LazyBoard3DViewport
               dims={dims}
               board={displayedState.board}
               flipped={flipped}
               themeId={board3DTheme}
               cameraMode={viewMode === '3d-top-down' ? 'top-down' : 'perspective'}
-              selectedSquare={selectedSq}
-              legalTargets={targets}
+              highlights={board3DHighlights}
+              moveCount={displayedState.history.length}
               lastMoveFrom={lastMove?.move.from ?? null}
               lastMoveTo={lastMove?.move.to ?? null}
-              checkSquare={!isFinished ? checkKingSq : null}
               reviewOverlay={reviewOverlay}
               onSquareClick={handleSquareClick}
               onDragMove={handleDrop}
               onFallbackTo2D={onFallbackTo2D}
-            />
+              testId="custom-board-3d"
+            >
+              <div
+                className="board3d-a11y-grid"
+                style={{
+                  gridTemplateColumns: `repeat(${dims.width}, 1fr)`,
+                  gridTemplateRows: `repeat(${dims.height}, 1fr)`,
+                }}
+                role="grid"
+                aria-label={`Custom ${dims.width} by ${dims.height} chess board, 3D ${viewMode === '3d-top-down' ? 'top-down' : 'perspective'} view`}
+              >
+                {squares.map((sq) => {
+                  const piece = displayedState.board[sq] ?? null;
+                  const alg = squareToAlgebraicDims(sq, dims);
+                  return (
+                    <button
+                      key={sq}
+                      ref={(el) => {
+                        squareRefs.current[sq] = el;
+                      }}
+                      type="button"
+                      role="gridcell"
+                      data-square={alg}
+                      className="board3d-a11y-cell"
+                      tabIndex={focusedSq === sq ? 0 : -1}
+                      aria-label={`${alg}, ${piece === null ? 'empty' : `${piece.color === 'w' ? 'White' : 'Black'} ${ROLE_NAME[piece.role]}`}`}
+                      onClick={() => {
+                        handleSquareClick(sq);
+                      }}
+                      onKeyDown={(e) => {
+                        handleKeyDown(e, sq);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </LazyBoard3DViewport>
           </Suspense>
         ) : (
           <div className="board-bezel custom-board-bezel">
@@ -754,11 +787,13 @@ export function CustomGameView({
               {reviewOverlay !== null && (() => {
                 let p: ReturnType<typeof parseUciDims> | null;
                 try {
-                  p = parseUciDims(reviewOverlay.uci, dims);
+                  p = parseUciDims(reviewOverlay.playedUci, dims);
                 } catch {
                   p = null;
                 }
                 if (p === null) return null;
+                const playedColor = CLASS_COLOR[reviewOverlay.classification];
+                const badgeSymbol = CLASS_BADGE_SYMBOL[reviewOverlay.classification];
                 const toCoord = (sq: Square) => ({
                   x: (flipped ? dims.width - 1 - fileOfDims(sq, dims) : fileOfDims(sq, dims)) + 0.5,
                   y: (flipped ? rankOfDims(sq, dims) : dims.height - 1 - rankOfDims(sq, dims)) + 0.5,
@@ -776,18 +811,42 @@ export function CustomGameView({
                       y1={a.y}
                       x2={b.x}
                       y2={b.y}
-                      stroke={reviewOverlay.color}
+                      stroke={playedColor}
                       strokeOpacity="0.82"
                       strokeWidth="0.14"
                       strokeLinecap="round"
                     />
-                    {!reviewOverlay.showBest && (
+                    {reviewOverlay.showPreMoveBoard &&
+                      reviewOverlay.bestMoveUci !== null &&
+                      reviewOverlay.bestMoveUci !== reviewOverlay.playedUci &&
+                      (() => {
+                        try {
+                          const bp = parseUciDims(reviewOverlay.bestMoveUci, dims);
+                          const ba = toCoord(bp.from);
+                          const bb = toCoord(bp.to);
+                          return (
+                            <line
+                              x1={ba.x}
+                              y1={ba.y}
+                              x2={bb.x}
+                              y2={bb.y}
+                              stroke="#1f6f3b"
+                              strokeOpacity="0.9"
+                              strokeWidth="0.14"
+                              strokeLinecap="round"
+                            />
+                          );
+                        } catch {
+                          return null;
+                        }
+                      })()}
+                    {!reviewOverlay.showPreMoveBoard && (
                       <g data-testid="review-dest-badge">
                         <circle
                           cx={Math.min(dims.width - 0.24, b.x + 0.28)}
                           cy={Math.max(0.24, b.y - 0.28)}
                           r="0.22"
-                          fill={reviewOverlay.color}
+                          fill={playedColor}
                           stroke="#fff"
                           strokeWidth="0.045"
                         />
@@ -799,7 +858,7 @@ export function CustomGameView({
                           fontSize="0.22"
                           fontWeight="800"
                         >
-                          {reviewOverlay.symbol}
+                          {badgeSymbol}
                         </text>
                       </g>
                     )}
@@ -811,35 +870,15 @@ export function CustomGameView({
         )}
 
         {pendingPromo !== null && (
-          <div className="promotion-backdrop">
-            <div className="promotion-dialog" role="dialog" aria-modal="true" aria-label="Choose promotion piece">
-              <p className="promotion-title">Promote pawn</p>
-              <div className="promotion-choices">
-                {(['q', 'r', 'b', 'n'] as const).map((role) => (
-                  <button
-                    key={role}
-                    type="button"
-                    className="promotion-btn"
-                    onClick={() => {
-                      applyMoveRecord(pendingPromo.from, pendingPromo.to, role);
-                    }}
-                  >
-                    <ChessPiece color={liveState.turn} role={role} />
-                    <span className="promotion-label">{ROLE_NAME[role]}</span>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setPendingPromo(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+          <PromotionPicker
+            color={liveState.turn}
+            onChoose={(role) => {
+              applyMoveRecord(pendingPromo.from, pendingPromo.to, role);
+            }}
+            onCancel={() => {
+              setPendingPromo(null);
+            }}
+          />
         )}
 
         {renderPlayerStrip(bottomColor)}
@@ -849,7 +888,7 @@ export function CustomGameView({
         <div className="panel-card console-header">
           <div className="console-pill-row">
             <span className="badge badge--accent">
-              Custom {dims.width}×{dims.height} · {opponent.type === 'bot' ? `vs Bot (${diffPreset.label})` : 'Pass & Play'}
+              Custom {dims.width}×{dims.height} · {opponent.type === 'bot' ? `vs Bot · ${diffPreset.label}` : 'Pass & Play'}
             </span>
             {liveState.history.length > 0 && (
               <span className="help-text mono">Ply {liveState.history.length}</span>
@@ -985,13 +1024,17 @@ export function CustomGameView({
               </button>
             </div>
 
-            {activeReviewMove !== null && reviewClass !== null && (
+            {activeReviewMove !== null && reviewClassification !== null && (
               <div className="coach-card" data-testid="custom-coach-card">
                 <div className="coach-card-top">
                   <span className="coach-move-badge">
+                    <ClassificationIcon classification={reviewClassification} />
                     <strong className="mono">{activeReviewMove.san}</strong>
-                    <span className="coach-class-tag" style={{ color: reviewClass.color }}>
-                      {reviewClass.symbol} {reviewClass.label}
+                    <span
+                      className="coach-class-tag"
+                      style={{ color: CLASS_COLOR[reviewClassification] }}
+                    >
+                      {CLASS_BADGE_SYMBOL[reviewClassification]} {CLASS_LABEL[reviewClassification]}
                     </span>
                   </span>
                   <button
@@ -1041,7 +1084,11 @@ export function CustomGameView({
                       >
                         <td className="mono">{m.ply}</td>
                         <td className="mono">
-                          <span className="move-class-dot" style={{ backgroundColor: cls.color }} /> {m.san}
+                          <span
+                            className="move-class-dot"
+                            style={{ backgroundColor: CLASS_COLOR[cls] }}
+                          />{' '}
+                          {m.san}
                         </td>
                         <td className="mono">{formatEvalLabel(m.relativeEvalAfterWhiteCp)}</td>
                         <td className="mono">{m.bestMoveUci ?? '—'}</td>
@@ -1055,43 +1102,19 @@ export function CustomGameView({
           </section>
         )}
 
-        <section className="panel-card movelist-card" aria-label="Move list">
-          <h2 className="panel-title">Moves</h2>
-          {movePairs.length === 0 ? (
-            <p className="help-text">No moves yet.</p>
-          ) : (
-            <ol className="move-list" aria-label="Move history">
-              {movePairs.map((pair) => (
-                <li key={pair.num} className="move-row">
-                  <span className="move-num">{pair.num}.</span>
-                  <span className="move-cell mono">{pair.w.san}</span>
-                  <span className="move-cell mono">{pair.b?.san ?? ''}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
+        <MoveList
+          history={liveState.history}
+          revealEvents={[]}
+          reviewOpen={isReviewing}
+        />
 
         {!isFinished && !isReviewing && (
-          <section className="panel-card san-card" aria-label="Type move">
-            <h2 className="panel-title">Type move</h2>
-            <form className="san-form" onSubmit={handleSanSubmit}>
-              <input
-                type="text"
-                className="san-input mono"
-                placeholder="e.g. e4, Nf3, b5"
-                value={sanInput}
-                onChange={(e) => {
-                  setSanInput(e.target.value);
-                  setSanError(null);
-                }}
-              />
-              <button type="submit" className="btn btn-sm">
-                Play
-              </button>
-            </form>
-            {sanError !== null && <p className="san-error">{sanError}</p>}
-          </section>
+          <KeyboardMoveInput
+            disabled={isBotTurn}
+            sanError={sanError}
+            placeholder="e.g. e4, Nf3, b5"
+            onSubmitSan={handleSanSubmit}
+          />
         )}
 
         <section className="panel-card controls-card" aria-label="Controls">
@@ -1177,35 +1200,19 @@ export function CustomGameView({
             </p>
           )}
 
-          <div className="sound-control-row" role="group" aria-label="Audio controls">
-            <button
-              type="button"
-              className="btn btn-sm sound-toggle-btn"
-              aria-pressed={!soundEnabled}
-              onClick={() => {
-                const next = !soundEnabled;
-                setSoundEnabled(next);
-                saveSoundEnabled(next);
-              }}
-            >
-              {soundEnabled ? 'SFX on' : 'SFX muted'}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={soundVolume}
-              disabled={!soundEnabled}
-              className="sound-volume-slider"
-              aria-label="Sound volume"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setSoundVolume(v);
-                saveSoundVolume(v);
-              }}
-            />
-          </div>
+          <SoundControlRow
+            soundEnabled={soundEnabled}
+            soundVolume={soundVolume}
+            onToggle={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              saveSoundEnabled(next);
+            }}
+            onVolumeChange={(v) => {
+              setSoundVolume(v);
+              saveSoundVolume(v);
+            }}
+          />
 
           {confirmResign && !isFinished && (
             <div className="inline-prompt" role="alertdialog" aria-label="Confirm resignation">
