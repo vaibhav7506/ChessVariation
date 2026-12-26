@@ -1,9 +1,14 @@
 import {
   fileOf,
+  fileOfDims,
   rankOf,
+  rankOfDims,
+  type BoardDims,
+  type CastlingRights,
   type Color,
   type HiddenQueenPublicVariantState,
   type HiddenQueenViewerSecret,
+  type Piece,
   type PlayerView,
   type PromotionRole,
   type Square,
@@ -173,4 +178,85 @@ export function isPromotionPremove(
     !view.viewerSecret.revealed &&
     view.viewerSecret.ownSecretPieceId === piece.id;
   return !isOwnHiddenQueen;
+}
+
+/**
+ * Variable-size (4x4..12x12) pseudo-legal premove geometry for Custom mode.
+ * Shares the exact same rule semantics as `isPseudoLegalPremove` (ignores
+ * checks, pins, and intervening blockers).
+ */
+export function isPseudoLegalCustomPremove(
+  board: readonly (Piece | null)[],
+  dims: BoardDims,
+  castling: CastlingRights,
+  yourColor: Color,
+  from: Square,
+  to: Square,
+  options?: { readonly allowOwnTarget?: boolean },
+): boolean {
+  if (from === to) return false;
+  const piece = board[from];
+  if (piece === null || piece === undefined || piece.color !== yourColor) return false;
+  const target = board[to];
+  if (
+    options?.allowOwnTarget !== true &&
+    target !== null &&
+    target !== undefined &&
+    target.color === yourColor
+  ) {
+    return false;
+  }
+
+  const f1 = fileOfDims(from, dims);
+  const r1 = rankOfDims(from, dims);
+  const f2 = fileOfDims(to, dims);
+  const r2 = rankOfDims(to, dims);
+  const df = f2 - f1;
+  const dr = r2 - r1;
+  const af = Math.abs(df);
+  const ar = Math.abs(dr);
+
+  switch (piece.role) {
+    case 'p': {
+      const dir = yourColor === 'w' ? 1 : -1;
+      const startRank = yourColor === 'w' ? 1 : dims.height - 2;
+      if (df === 0 && dr === dir) return true;
+      if (df === 0 && dr === dir * 2 && r1 === startRank) return true;
+      if (af === 1 && dr === dir) return true;
+      return false;
+    }
+    case 'n':
+      return (af === 1 && ar === 2) || (af === 2 && ar === 1);
+    case 'b':
+      return af === ar && af > 0;
+    case 'r':
+      return (af === 0 && ar > 0) || (ar === 0 && af > 0);
+    case 'q':
+      return isQueenGeometry(df, dr);
+    case 'k': {
+      if (af <= 1 && ar <= 1) return true;
+      if (dims.width === 8 && dims.height === 8 && dr === 0 && af === 2) {
+        const homeRank = yourColor === 'w' ? 0 : 7;
+        if (r1 !== homeRank || f1 !== 4) return false;
+        if (df === 2) return yourColor === 'w' ? castling.wK : castling.bK;
+        return yourColor === 'w' ? castling.wQ : castling.bQ;
+      }
+      return false;
+    }
+  }
+}
+
+export function isPromotionCustomPremove(
+  board: readonly (Piece | null)[],
+  dims: BoardDims,
+  yourColor: Color,
+  from: Square,
+  to: Square,
+): boolean {
+  const piece = board[from];
+  if (piece === null || piece === undefined || piece.color !== yourColor || piece.role !== 'p') {
+    return false;
+  }
+  const promoRank = yourColor === 'w' ? dims.height - 1 : 0;
+  return rankOfDims(to, dims) === promoRank;
 }

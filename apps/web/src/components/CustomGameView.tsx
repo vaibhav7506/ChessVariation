@@ -1,6 +1,7 @@
 import {
   applyVariableMove,
   applyVariableSanMove,
+  cpToWinProb,
   createGameFromCustomSetup,
   drawVariableGameByAgreement,
   evaluateVariableCpWhite,
@@ -22,6 +23,7 @@ import {
   type MoveClassification,
   type PieceId,
   type PromotionRole,
+  type ReviewedMove,
   type Square,
   type VariableGameState,
 } from '@hidden-queen/engine';
@@ -45,14 +47,33 @@ import type {
 import { cpToWhiteWinProb01, formatEvalLabel } from '../game/evalBar.js';
 import type { ClockConfig, ClockState } from '../game/gameTypes.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
-import { CLASS_BADGE_SYMBOL, CLASS_COLOR, CLASS_LABEL } from '../game/reviewMeta.js';
 import {
-  getSharedSoundEngine,
+  isPromotionCustomPremove,
+  isPseudoLegalCustomPremove,
+  PREMOVE_CANCELLED_MESSAGE,
+  PREMOVE_SET_MESSAGE,
+  type Premove,
+} from '../game/premove.js';
+import {
+  CLASS_BADGE_SYMBOL,
+  CLASS_COLOR,
+  CLASS_LABEL,
+  CLASS_ORDER,
+} from '../game/reviewMeta.js';
+import {
+  getNextKeyMomentPly,
+  getNextPly,
+  getPrevKeyMomentPly,
+  getPrevPly,
+  shouldHandleReviewShortcut,
+} from '../game/reviewNav.js';
+import {
   loadSoundEnabled,
   loadSoundVolume,
   saveSoundEnabled,
   saveSoundVolume,
 } from '../shared/audio/soundEngine.js';
+import { useBoardSounds } from '../shared/audio/useBoardSounds.js';
 import type { EngineWorkerRequest, EngineWorkerResponse } from '../workers/engineWorker.js';
 import { CapturedPieces } from './CapturedPieces.js';
 import { ClassificationIcon } from './ClassificationIcon.js';
@@ -68,6 +89,7 @@ import { KeyboardMoveInput } from './KeyboardMoveInput.js';
 import { MoveList } from './MoveList.js';
 import { ChessPiece } from './PieceSprite.js';
 import { PromotionPicker } from './PromotionPicker.js';
+import { ReviewEvalGraph } from './ReviewSummary.js';
 
 const LazyBoard3DViewport = lazy(() =>
   import('../features/board3d/components/Board3D.js').then((m) => ({
@@ -92,9 +114,9 @@ export interface CustomGameViewProps {
 const DEFAULT_OPPONENT: CustomOpponentConfig = {
   type: 'human',
   humanColor: 'w',
-  botDepth: 4,
+  botDepth: 5,
   botDifficulty: 'medium',
-  botTimeLimitMs: 1100,
+  botTimeLimitMs: 900,
 };
 
 function classifyDelta(deltaCp: number, isBest: boolean): MoveClassification {
@@ -143,8 +165,26 @@ export function CustomGameView({
   const [reviewStatus, setReviewStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [reviewReport, setReviewReport] = useState<CustomGameReviewReport | null>(null);
   const [reviewPly, setReviewPly] = useState<number | null>(null);
+  const [reviewTab, setReviewTab] = useState<'summary' | 'moves'>('moves');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [showBestMove, setShowBestMove] = useState(false);
   const [autoPlaying, setAutoPlaying] = useState(false);
+
+  // Premoves (vs bot) — matches Standard's premove flow
+  const [premove, setPremove] = useState<Premove | null>(null);
+  const [premovePick, setPremovePick] = useState<{
+    readonly square: Square;
+    readonly ply: number;
+  } | null>(null);
+  const [premovePromo, setPremovePromo] = useState<{
+    readonly from: Square;
+    readonly to: Square;
+    readonly ply: number;
+  } | null>(null);
+
+  // Review "Try it" sandbox state
+  const [sandboxState, setSandboxState] = useState<VariableGameState | null>(null);
+  const [sandboxPick, setSandboxPick] = useState<Square | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
@@ -157,11 +197,13 @@ export function CustomGameView({
     : null;
 
   const displayedState =
-    activeReviewMove !== null
-      ? showBestMove
-        ? historyStates[Math.max(0, activeReviewMove.ply - 1)] ?? liveState
-        : historyStates[activeReviewMove.ply] ?? liveState
-      : liveState;
+    sandboxState !== null
+      ? sandboxState
+      : activeReviewMove !== null
+        ? showBestMove
+          ? historyStates[Math.max(0, activeReviewMove.ply - 1)] ?? liveState
+          : historyStates[activeReviewMove.ply] ?? liveState
+        : liveState;
 
   const dims = displayedState.dims;
   const isFinished = timeoutWinner !== null || liveState.status.status !== 'ongoing';
@@ -170,9 +212,15 @@ export function CustomGameView({
     opponent.type === 'bot' &&
     !isFinished &&
     liveState.turn !== opponent.humanColor;
+  const canPremove = isBotTurn;
   const legalMoves = useMemo(
-    () => (isFinished || isReviewing ? [] : getVariableLegalMoves(liveState)),
-    [isFinished, isReviewing, liveState],
+    () =>
+      sandboxState !== null
+        ? getVariableLegalMoves(sandboxState)
+        : isFinished || isReviewing
+          ? []
+          : getVariableLegalMoves(liveState),
+    [isFinished, isReviewing, liveState, sandboxState],
   );
   const inCheck = useMemo(
     () => isVariableInCheck(displayedState.board, dims, displayedState.turn),
@@ -182,13 +230,67 @@ export function CustomGameView({
     ? findVariableKingSquare(displayedState.board, dims, displayedState.turn)
     : null;
   const lastMove = displayedState.history[displayedState.history.length - 1] ?? null;
+  const liveLastMove = liveState.history[liveState.history.length - 1] ?? null;
   const relativeCpWhite = useMemo(
     () =>
-      activeReviewMove !== null
-        ? activeReviewMove.relativeEvalAfterWhiteCp
-        : evaluateVariableCpWhite(liveState),
-    [activeReviewMove, liveState],
+      sandboxState !== null
+        ? evaluateVariableCpWhite(sandboxState)
+        : activeReviewMove !== null
+          ? activeReviewMove.relativeEvalAfterWhiteCp
+          : evaluateVariableCpWhite(liveState),
+    [activeReviewMove, liveState, sandboxState],
   );
+
+  // Map Custom review moves to ReviewedMove[] so we directly reuse ReviewEvalGraph & reviewNav!
+  const adaptedReviewMoves: readonly ReviewedMove[] = useMemo(() => {
+    if (reviewReport === null) return [];
+    return reviewReport.moves.map((m) => {
+      const cls = classifyDelta(m.relativeDeltaCp, m.bestMoveUci === m.uci);
+      const wpBefore = cpToWinProb(m.relativeEvalBeforeWhiteCp);
+      const wpAfter = cpToWinProb(m.relativeEvalAfterWhiteCp);
+      const moverWpDelta = m.color === 'w' ? wpAfter - wpBefore : wpBefore - wpAfter;
+      return {
+        ply: m.ply,
+        color: m.color,
+        san: m.san,
+        uci: m.uci,
+        fenBefore: m.fenBefore,
+        fenAfter: m.fenAfter,
+        evalBeforeWhiteCp: m.relativeEvalBeforeWhiteCp,
+        evalAfterWhiteCp: m.relativeEvalAfterWhiteCp,
+        winProbBeforeWhite: wpBefore,
+        winProbAfterWhite: wpAfter,
+        winProbLoss: Math.max(0, -moverWpDelta),
+        bestMoveUci: m.bestMoveUci,
+        bestMoveSan: m.bestMoveUci ?? '',
+        classification: cls,
+        revealedOnThisMove: false,
+        depth: m.depth,
+      };
+    });
+  }, [reviewReport]);
+
+  const classCounts = useMemo(() => {
+    const counts: Record<Color, Record<MoveClassification, number>> = {
+      w: { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+      b: { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+    };
+    for (const m of adaptedReviewMoves) {
+      counts[m.color][m.classification] += 1;
+    }
+    return counts;
+  }, [adaptedReviewMoves]);
+
+  // Shared procedural sound hook — gives move, capture, castle, promotion, check, gameover-win/draw!
+  useBoardSounds({
+    moveCount: liveState.history.length,
+    lastMove: liveLastMove,
+    latestRevealEvent: null,
+    status: liveState.status,
+    timeoutWinner,
+    enabled: soundEnabled,
+    volume: soundVolume,
+  });
 
   const clockState: ClockState | null = useMemo(
     () =>
@@ -213,12 +315,6 @@ export function CustomGameView({
       workerRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    const engine = getSharedSoundEngine();
-    engine.setEnabled(soundEnabled);
-    engine.setVolume(soundVolume);
-  }, [soundEnabled, soundVolume]);
 
   useEffect(() => {
     if (clockConfig === null || clockMs === null || isFinished) return;
@@ -295,13 +391,6 @@ export function CustomGameView({
       }
 
       const rec = next.history[next.history.length - 1];
-      const engine = getSharedSoundEngine();
-      if (chosen.capturedPieceId !== undefined) engine.play('capture');
-      else engine.play('move');
-      if (rec?.san.endsWith('+') === true || rec?.san.endsWith('#') === true) engine.play('check');
-      if (next.status.status === 'checkmate') engine.play('gameover-win');
-      else if (next.status.status === 'draw') engine.play('gameover-draw');
-
       if (rec !== undefined) {
         setAnnouncement(`${liveState.turn === 'w' ? 'White' : 'Black'} played ${rec.san}.`);
       }
@@ -309,6 +398,103 @@ export function CustomGameView({
     },
     [clockConfig, liveState],
   );
+
+  // Execute queued premove ~100ms after bot finishes moving (silent cancel if illegal)
+  useEffect(() => {
+    if (
+      premove === null ||
+      opponent.type !== 'bot' ||
+      isFinished ||
+      isReviewing ||
+      liveState.turn !== opponent.humanColor
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const currentLegal = getVariableLegalMoves(liveState);
+      const match = currentLegal.find(
+        (m) =>
+          m.from === premove.from &&
+          m.to === premove.to &&
+          (premove.promotion === undefined || m.promotion === premove.promotion),
+      );
+      setPremove(null);
+      setPremovePick(null);
+      setPremovePromo(null);
+      if (match !== undefined) {
+        applyMoveRecord(match.from, match.to, match.promotion);
+      } else {
+        setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+      }
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    applyMoveRecord,
+    isFinished,
+    isReviewing,
+    liveState,
+    opponent.humanColor,
+    opponent.type,
+    premove,
+  ]);
+
+  // Review keyboard shortcuts (←/→, Home/End, ?) matching ReviewPanel
+  useEffect(() => {
+    if (!isReviewing) return;
+    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (!shouldHandleReviewShortcut(ev.target)) return;
+      if (ev.key === 'ArrowLeft') {
+        const p = getPrevPly(adaptedReviewMoves, reviewPly);
+        if (p !== null) {
+          ev.preventDefault();
+          setAutoPlaying(false);
+          setShowBestMove(false);
+          setSandboxState(null);
+          setSandboxPick(null);
+          setReviewPly(p);
+        }
+      } else if (ev.key === 'ArrowRight') {
+        const p = getNextPly(adaptedReviewMoves, reviewPly);
+        if (p !== null) {
+          ev.preventDefault();
+          setAutoPlaying(false);
+          setShowBestMove(false);
+          setSandboxState(null);
+          setSandboxPick(null);
+          setReviewPly(p);
+        }
+      } else if (ev.key === 'Home') {
+        const first = adaptedReviewMoves[0]?.ply;
+        if (first !== undefined) {
+          ev.preventDefault();
+          setAutoPlaying(false);
+          setShowBestMove(false);
+          setSandboxState(null);
+          setSandboxPick(null);
+          setReviewPly(first);
+        }
+      } else if (ev.key === 'End') {
+        const last = adaptedReviewMoves[adaptedReviewMoves.length - 1]?.ply;
+        if (last !== undefined) {
+          ev.preventDefault();
+          setAutoPlaying(false);
+          setShowBestMove(false);
+          setSandboxState(null);
+          setSandboxPick(null);
+          setReviewPly(last);
+        }
+      } else if (ev.key === '?') {
+        ev.preventDefault();
+        setShortcutsOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [adaptedReviewMoves, isReviewing, reviewPly, reviewReport]);
 
   // Run custom bot in Web Worker (iterative deepening + quiescence + TT)
   useEffect(() => {
@@ -335,7 +521,7 @@ export function CustomGameView({
         timeLimitMs: opponent.botTimeLimitMs ?? diffPreset.timeLimitMs,
       };
       worker.postMessage(req);
-    }, 260);
+    }, 400);
 
     worker.onmessage = (ev: MessageEvent<EngineWorkerResponse>) => {
       if (cancelled || ev.data.id !== reqId) return;
@@ -415,13 +601,28 @@ export function CustomGameView({
       id: reqId,
       setup,
       moveUcis: liveState.history.map((h) => h.uci),
-      maxDepth: 3,
+      maxDepth: setup.width === 8 && setup.height === 8 ? 4 : 3,
     };
     worker.postMessage(req);
   };
 
+  const jumpToReviewPly = (ply: number) => {
+    setAutoPlaying(false);
+    setShowBestMove(false);
+    setSandboxState(null);
+    setSandboxPick(null);
+    setReviewPly(ply);
+  };
+
   const targets = useMemo(() => {
     const map = new Map<Square, boolean>();
+    if (sandboxState !== null) {
+      if (sandboxPick === null) return map;
+      for (const m of legalMoves) {
+        if (m.from === sandboxPick) map.set(m.to, m.capturedPieceId !== undefined);
+      }
+      return map;
+    }
     if (selectedSq === null || isFinished || isBotTurn || isReviewing) return map;
     for (const m of legalMoves) {
       if (m.from === selectedSq) {
@@ -429,11 +630,95 @@ export function CustomGameView({
       }
     }
     return map;
-  }, [isBotTurn, isFinished, isReviewing, legalMoves, selectedSq]);
+  }, [isBotTurn, isFinished, isReviewing, legalMoves, sandboxPick, sandboxState, selectedSq]);
+
+  const handlePremoveClick = (sq: Square) => {
+    const piece = liveState.board[sq] ?? null;
+    const ply = liveState.history.length;
+    const origin = premovePick !== null && premovePick.ply === ply ? premovePick.square : null;
+    if (origin === null) {
+      if (piece?.color === opponent.humanColor) {
+        setPremovePick({ square: sq, ply });
+      } else if (premove !== null) {
+        setPremove(null);
+        setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+      }
+      return;
+    }
+    if (origin === sq) {
+      setPremovePick(null);
+      if (premove !== null) {
+        setPremove(null);
+        setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+      }
+      return;
+    }
+    if (piece?.color === opponent.humanColor) {
+      setPremovePick({ square: sq, ply });
+      return;
+    }
+    if (
+      isPseudoLegalCustomPremove(
+        liveState.board,
+        liveState.dims,
+        liveState.castling,
+        opponent.humanColor,
+        origin,
+        sq,
+      )
+    ) {
+      setPremovePick(null);
+      if (
+        isPromotionCustomPremove(liveState.board, liveState.dims, opponent.humanColor, origin, sq)
+      ) {
+        setPremovePromo({ from: origin, to: sq, ply });
+      } else {
+        setPremove({ from: origin, to: sq });
+        setAnnouncement(PREMOVE_SET_MESSAGE);
+      }
+      return;
+    }
+    setPremovePick(null);
+    if (premove !== null) {
+      setPremove(null);
+      setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+    }
+  };
+
+  const applySandboxMove = (from: Square, to: Square, promotion?: PromotionRole): boolean => {
+    if (sandboxState === null) return false;
+    const match = legalMoves.find(
+      (m) => m.from === from && m.to === to && (promotion === undefined || m.promotion === promotion),
+    );
+    if (match === undefined) return false;
+    const next = applyVariableMove(sandboxState, match);
+    setSandboxState(next);
+    setSandboxPick(null);
+    return true;
+  };
 
   const handleSquareClick = (sq: Square) => {
-    if (isFinished || isBotTurn || isReviewing || pendingPromo !== null) return;
     setFocusedSq(sq);
+    if (sandboxState !== null) {
+      if (sandboxState.status.status !== 'ongoing') return;
+      const p = sandboxState.board[sq] ?? null;
+      if (sandboxPick === null) {
+        if (p?.color === sandboxState.turn) setSandboxPick(sq);
+        return;
+      }
+      if (sandboxPick === sq) {
+        setSandboxPick(null);
+        return;
+      }
+      if (applySandboxMove(sandboxPick, sq)) return;
+      setSandboxPick(p?.color === sandboxState.turn ? sq : null);
+      return;
+    }
+    if (canPremove) {
+      handlePremoveClick(sq);
+      return;
+    }
+    if (isFinished || isReviewing || pendingPromo !== null) return;
     const piece = liveState.board[sq] ?? null;
     if (selectedSq === null) {
       if (piece?.color === liveState.turn) setSelectedSq(sq);
@@ -451,7 +736,47 @@ export function CustomGameView({
   };
 
   const handleDrop = (from: Square, to: Square) => {
-    if (!isFinished && !isBotTurn && !isReviewing && from !== to) {
+    if (from === to) {
+      setDragFromSq(null);
+      return;
+    }
+    if (sandboxState !== null) {
+      if (sandboxState.status.status === 'ongoing') applySandboxMove(from, to);
+      setDragFromSq(null);
+      return;
+    }
+    if (canPremove) {
+      if (
+        isPseudoLegalCustomPremove(
+          liveState.board,
+          liveState.dims,
+          liveState.castling,
+          opponent.humanColor,
+          from,
+          to,
+          { allowOwnTarget: true },
+        )
+      ) {
+        setPremovePick(null);
+        if (
+          isPromotionCustomPremove(
+            liveState.board,
+            liveState.dims,
+            opponent.humanColor,
+            from,
+            to,
+          )
+        ) {
+          setPremovePromo({ from, to, ply: liveState.history.length });
+        } else {
+          setPremove({ from, to });
+          setAnnouncement(PREMOVE_SET_MESSAGE);
+        }
+      }
+      setDragFromSq(null);
+      return;
+    }
+    if (!isFinished && !isReviewing) {
       applyMoveRecord(from, to);
     }
     setDragFromSq(null);
@@ -466,10 +791,7 @@ export function CustomGameView({
       if (last !== undefined) {
         setHistoryStates((prev) => [...prev, next]);
         setSanError(null);
-        const engine = getSharedSoundEngine();
-        if (last.move.capturedPieceId !== undefined) engine.play('capture');
-        else engine.play('move');
-        if (last.san.endsWith('+') || last.san.endsWith('#')) engine.play('check');
+        setAnnouncement(`${liveState.turn === 'w' ? 'White' : 'Black'} played ${last.san}.`);
       }
     } catch (err) {
       setSanError(err instanceof Error ? err.message : 'Invalid move.');
@@ -487,7 +809,17 @@ export function CustomGameView({
     else if (e.key === 'ArrowDown') nextSq = r - step >= 0 && r - step < dims.height ? makeSquareDims(f, r - step, dims) : null;
     else if (e.key === 'Escape') {
       e.preventDefault();
-      setSelectedSq(null);
+      if (canPremove) {
+        setPremovePick(null);
+        setPremovePromo(null);
+        if (premove !== null) {
+          setPremove(null);
+          setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+        }
+      } else {
+        setSelectedSq(null);
+        setSandboxPick(null);
+      }
       return;
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -507,6 +839,12 @@ export function CustomGameView({
     setHistoryStates([createGameFromCustomSetup(setup)]);
     setSelectedSq(null);
     setPendingPromo(null);
+    setPremove(null);
+    setPremovePick(null);
+    setPremovePromo(null);
+    setSandboxState(null);
+    setSandboxPick(null);
+    setShortcutsOpen(false);
     setConfirmResign(false);
     setDrawOfferFrom(null);
     setTimeoutWinner(null);
@@ -545,7 +883,7 @@ export function CustomGameView({
       : null;
 
   const reviewOverlay =
-    activeReviewMove !== null && reviewClassification !== null
+    sandboxState === null && activeReviewMove !== null && reviewClassification !== null
       ? {
           playedUci: activeReviewMove.uci,
           bestMoveUci: activeReviewMove.bestMoveUci,
@@ -554,21 +892,42 @@ export function CustomGameView({
         }
       : null;
 
+  const activePremovePick =
+    canPremove && premovePick !== null && premovePick.ply === liveState.history.length
+      ? premovePick.square
+      : null;
+
   const board3DHighlights: Board3DHighlightState = useMemo(
     () => ({
-      selectedSquare: selectedSq,
+      selectedSquare:
+        sandboxState !== null
+          ? sandboxPick
+          : canPremove
+            ? activePremovePick
+            : selectedSq,
       legalTargets: targets,
       lastMoveFrom: lastMove?.move.from ?? null,
       lastMoveTo: lastMove?.move.to ?? null,
-      checkSquare: !isFinished ? checkKingSq : null,
-      premoveFrom: null,
-      premoveTo: null,
+      checkSquare: !isFinished || sandboxState !== null ? checkKingSq : null,
+      premoveFrom: canPremove && premove !== null ? premove.from : null,
+      premoveTo: canPremove && premove !== null ? premove.to : null,
       peekSquare: null,
       selectablePawnSquares: EMPTY_SQ_SET,
       postGameSecretSquares: EMPTY_SQ_SET,
       revealedQueenIds: EMPTY_ID_SET,
     }),
-    [checkKingSq, isFinished, lastMove, selectedSq, targets],
+    [
+      activePremovePick,
+      canPremove,
+      checkKingSq,
+      isFinished,
+      lastMove,
+      premove,
+      sandboxPick,
+      sandboxState,
+      selectedSq,
+      targets,
+    ],
   );
 
   const topColor: Color = flipped ? 'w' : 'b';
@@ -656,6 +1015,15 @@ export function CustomGameView({
               reviewOverlay={reviewOverlay}
               onSquareClick={handleSquareClick}
               onDragMove={handleDrop}
+              onContextMenu={
+                canPremove && premove !== null
+                  ? () => {
+                      setPremovePick(null);
+                      setPremove(null);
+                      setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+                    }
+                  : undefined
+              }
               onFallbackTo2D={onFallbackTo2D}
               testId="custom-board-3d"
             >
@@ -708,15 +1076,28 @@ export function CustomGameView({
                 const f = fileOfDims(sq, dims);
                 const r = rankOfDims(sq, dims);
                 const light = isLightSquareDims(sq, dims);
-                const isSelected = selectedSq === sq;
+                const isSelected =
+                  sandboxState !== null
+                    ? sandboxPick === sq
+                    : canPremove
+                      ? activePremovePick === sq
+                      : selectedSq === sq;
+                const isPremoveSq =
+                  canPremove && premove !== null && (premove.from === sq || premove.to === sq);
                 const isLast =
                   lastMove !== null && (lastMove.move.from === sq || lastMove.move.to === sq);
-                const isCheck = !isFinished && checkKingSq === sq;
+                const isCheck = (!isFinished || sandboxState !== null) && checkKingSq === sq;
                 const isTarget = targets.has(sq);
                 const isCap = targets.get(sq) === true;
                 const alg = squareToAlgebraicDims(sq, dims);
                 const showRankLabel = flipped ? f === dims.width - 1 : f === 0;
                 const showFileLabel = flipped ? r === dims.height - 1 : r === 0;
+                const canDragPiece =
+                  sandboxState !== null
+                    ? sandboxState.status.status === 'ongoing' && piece?.color === sandboxState.turn
+                    : canPremove
+                      ? piece?.color === opponent.humanColor
+                      : piece?.color === liveState.turn && !isFinished && !isReviewing;
 
                 return (
                   <button
@@ -728,11 +1109,12 @@ export function CustomGameView({
                     role="gridcell"
                     data-square={alg}
                     tabIndex={focusedSq === sq ? 0 : -1}
-                    draggable={piece?.color === liveState.turn && !isFinished && !isBotTurn && !isReviewing}
+                    draggable={canDragPiece}
                     className={[
                       'square',
                       light ? 'square--light' : 'square--dark',
                       isLast ? 'square--last' : '',
+                      isPremoveSq ? 'square--premove' : '',
                       isSelected ? 'square--selected' : '',
                       isCheck ? 'square--check' : '',
                     ]
@@ -742,13 +1124,23 @@ export function CustomGameView({
                     onClick={() => {
                       handleSquareClick(sq);
                     }}
+                    onContextMenu={(e) => {
+                      if (canPremove && premove !== null) {
+                        e.preventDefault();
+                        setPremovePick(null);
+                        setPremove(null);
+                        setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       handleKeyDown(e, sq);
                     }}
                     onDragStart={() => {
-                      if (piece?.color === liveState.turn && !isFinished && !isBotTurn && !isReviewing) {
+                      if (canDragPiece) {
                         setDragFromSq(sq);
-                        setSelectedSq(sq);
+                        if (sandboxState !== null) setSandboxPick(sq);
+                        else if (canPremove) setPremovePick({ square: sq, ply: liveState.history.length });
+                        else setSelectedSq(sq);
                       }
                     }}
                     onDragOver={(e) => {
@@ -881,6 +1273,21 @@ export function CustomGameView({
           />
         )}
 
+        {canPremove && premovePromo !== null && premovePromo.ply === liveState.history.length && (
+          <PromotionPicker
+            color={opponent.humanColor}
+            title="Premove promotion"
+            onChoose={(role) => {
+              setPremove({ from: premovePromo.from, to: premovePromo.to, promotion: role });
+              setPremovePromo(null);
+              setAnnouncement(PREMOVE_SET_MESSAGE);
+            }}
+            onCancel={() => {
+              setPremovePromo(null);
+            }}
+          />
+        )}
+
         {renderPlayerStrip(bottomColor)}
       </div>
 
@@ -930,177 +1337,321 @@ export function CustomGameView({
           </div>
         )}
 
-        {reviewStatus === 'done' && reviewReport !== null && (
-          <section className="panel-card review-panel" aria-label="Relative evaluation review">
-            <div className="review-header">
-              <div>
-                <h2 className="panel-title">Game Review</h2>
-                <p className="help-text">
-                  Depth {reviewReport.searchDepth} · relative eval (no 8×8 accuracy %)
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setAutoPlaying(false);
-                  setReviewStatus('idle');
-                  setReviewReport(null);
-                  setReviewPly(null);
-                  setShowBestMove(false);
-                }}
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="review-nav-bar" role="group" aria-label="Review navigation">
-              <button
-                type="button"
-                className="btn btn-sm review-nav-btn"
-                aria-label="First move"
-                disabled={reviewPly === null || reviewPly <= 1}
-                onClick={() => {
-                  setAutoPlaying(false);
-                  setShowBestMove(false);
-                  setReviewPly(1);
-                }}
-              >
-                |&lt;
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm review-nav-btn"
-                aria-label="Previous move"
-                disabled={reviewPly === null || reviewPly <= 1}
-                onClick={() => {
-                  setAutoPlaying(false);
-                  setShowBestMove(false);
-                  setReviewPly((p) => (p !== null ? Math.max(1, p - 1) : 1));
-                }}
-              >
-                &lsaquo;
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm review-nav-btn review-nav-play"
-                aria-pressed={autoPlaying}
-                onClick={() => {
-                  if (!autoPlaying && reviewPly !== null && reviewPly >= reviewReport.moves.length) {
-                    setReviewPly(1);
-                  }
-                  setAutoPlaying((v) => !v);
-                }}
-              >
-                {autoPlaying ? 'Pause' : 'Play'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm review-nav-btn"
-                aria-label="Next move"
-                disabled={reviewPly === null || reviewPly >= reviewReport.moves.length}
-                onClick={() => {
-                  setAutoPlaying(false);
-                  setShowBestMove(false);
-                  setReviewPly((p) =>
-                    p !== null ? Math.min(reviewReport.moves.length, p + 1) : 1,
-                  );
-                }}
-              >
-                &rsaquo;
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm review-nav-btn"
-                aria-label="Last move"
-                disabled={reviewPly === null || reviewPly >= reviewReport.moves.length}
-                onClick={() => {
-                  setAutoPlaying(false);
-                  setShowBestMove(false);
-                  setReviewPly(reviewReport.moves.length);
-                }}
-              >
-                &gt;|
-              </button>
-            </div>
-
-            {activeReviewMove !== null && reviewClassification !== null && (
-              <div className="coach-card" data-testid="custom-coach-card">
-                <div className="coach-card-top">
-                  <span className="coach-move-badge">
-                    <ClassificationIcon classification={reviewClassification} />
-                    <strong className="mono">{activeReviewMove.san}</strong>
-                    <span
-                      className="coach-class-tag"
-                      style={{ color: CLASS_COLOR[reviewClassification] }}
-                    >
-                      {CLASS_BADGE_SYMBOL[reviewClassification]} {CLASS_LABEL[reviewClassification]}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-pressed={showBestMove}
-                    disabled={activeReviewMove.bestMoveUci === null || activeReviewMove.bestMoveUci === activeReviewMove.uci}
-                    onClick={() => {
-                      setShowBestMove((v) => !v);
-                    }}
-                  >
-                    {showBestMove ? 'After move' : 'Show best move'}
-                  </button>
+        {reviewStatus === 'done' && reviewReport !== null && (() => {
+          const prevPlyVal = getPrevPly(adaptedReviewMoves, reviewPly);
+          const nextPlyVal = getNextPly(adaptedReviewMoves, reviewPly);
+          const prevKeyVal = getPrevKeyMomentPly(adaptedReviewMoves, reviewPly);
+          const nextKeyVal = getNextKeyMomentPly(adaptedReviewMoves, reviewPly);
+          const firstPlyVal = adaptedReviewMoves[0]?.ply ?? null;
+          const lastPlyVal = adaptedReviewMoves[adaptedReviewMoves.length - 1]?.ply ?? null;
+          return (
+            <section className="panel-card review-panel" aria-label="Relative evaluation review">
+              <div className="review-header">
+                <div>
+                  <h2 className="panel-title">Game Review</h2>
+                  <p className="help-text">
+                    Depth {reviewReport.searchDepth} · {dims.width === 8 && dims.height === 8 ? 'Standard 8×8 search' : 'relative eval'}
+                  </p>
                 </div>
-                <p className="coach-line">
-                  Rel. eval {formatEvalLabel(activeReviewMove.relativeEvalAfterWhiteCp)}
-                  {activeReviewMove.bestMoveUci !== null &&
-                  activeReviewMove.bestMoveUci !== activeReviewMove.uci
-                    ? ` · Best was ${activeReviewMove.bestMoveUci}`
-                    : ' · Matches engine top move'}
-                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setAutoPlaying(false);
+                    setReviewStatus('idle');
+                    setReviewReport(null);
+                    setReviewPly(null);
+                    setShowBestMove(false);
+                    setSandboxState(null);
+                    setSandboxPick(null);
+                    setShortcutsOpen(false);
+                  }}
+                >
+                  Close
+                </button>
               </div>
-            )}
 
-            <div className="review-moves-scroll">
-              <table className="review-table" aria-label="Custom reviewed moves">
-                <thead>
-                  <tr>
-                    <th>Ply</th>
-                    <th>Move</th>
-                    <th>Rel. eval</th>
-                    <th>Best</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reviewReport.moves.map((m) => {
-                    const cls = classifyDelta(m.relativeDeltaCp, m.bestMoveUci === m.uci);
-                    return (
-                      <tr
-                        key={m.ply}
-                        className={reviewPly === m.ply ? 'review-row--selected' : undefined}
+              <div className="review-nav-bar" role="group" aria-label="Review navigation">
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="First move"
+                  disabled={firstPlyVal === null || reviewPly === firstPlyVal}
+                  onClick={() => {
+                    if (firstPlyVal !== null) jumpToReviewPly(firstPlyVal);
+                  }}
+                >
+                  |&lt;
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Previous key moment"
+                  title="Previous key moment (mistake or blunder)"
+                  disabled={prevKeyVal === null}
+                  onClick={() => {
+                    if (prevKeyVal !== null) jumpToReviewPly(prevKeyVal);
+                  }}
+                >
+                  &laquo;
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Previous move"
+                  disabled={prevPlyVal === null}
+                  onClick={() => {
+                    if (prevPlyVal !== null) jumpToReviewPly(prevPlyVal);
+                  }}
+                >
+                  &lsaquo;
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn review-nav-play"
+                  aria-pressed={autoPlaying}
+                  onClick={() => {
+                    setSandboxState(null);
+                    setSandboxPick(null);
+                    if (!autoPlaying && nextPlyVal === null && firstPlyVal !== null) {
+                      setReviewPly(firstPlyVal);
+                    }
+                    setAutoPlaying((v) => !v);
+                  }}
+                >
+                  {autoPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Next move"
+                  disabled={nextPlyVal === null}
+                  onClick={() => {
+                    if (nextPlyVal !== null) jumpToReviewPly(nextPlyVal);
+                  }}
+                >
+                  &rsaquo;
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Next key moment"
+                  title="Next key moment (mistake or blunder)"
+                  disabled={nextKeyVal === null}
+                  onClick={() => {
+                    if (nextKeyVal !== null) jumpToReviewPly(nextKeyVal);
+                  }}
+                >
+                  &raquo;
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Last move"
+                  disabled={lastPlyVal === null || reviewPly === lastPlyVal}
+                  onClick={() => {
+                    if (lastPlyVal !== null) jumpToReviewPly(lastPlyVal);
+                  }}
+                >
+                  &gt;|
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm review-nav-btn"
+                  aria-label="Keyboard shortcuts"
+                  aria-expanded={shortcutsOpen}
+                  onClick={() => {
+                    setShortcutsOpen((v) => !v);
+                  }}
+                >
+                  ?
+                </button>
+              </div>
+
+              {shortcutsOpen && (
+                <div className="shortcuts-popover" role="region" aria-label="Review keyboard shortcuts">
+                  <span><kbd>&larr;</kbd>/<kbd>&rarr;</kbd> Prev / next move</span>
+                  <span><kbd>Home</kbd>/<kbd>End</kbd> First / last move</span>
+                  <span><kbd>?</kbd> Toggle this help</span>
+                </div>
+              )}
+
+              <ReviewEvalGraph
+                moves={adaptedReviewMoves}
+                selectedPly={reviewPly}
+                showTruth
+                showBelief={false}
+                onSelectPly={(ply) => {
+                  jumpToReviewPly(ply);
+                }}
+              />
+
+              <div className="review-tabs" role="tablist" aria-label="Review sections">
+                <button
+                  type="button"
+                  role="tab"
+                  className="review-tab"
+                  aria-selected={reviewTab === 'moves'}
+                  onClick={() => {
+                    setReviewTab('moves');
+                  }}
+                >
+                  Moves
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="review-tab"
+                  aria-selected={reviewTab === 'summary'}
+                  onClick={() => {
+                    setReviewTab('summary');
+                  }}
+                >
+                  Summary
+                </button>
+              </div>
+
+              {reviewTab === 'summary' ? (
+                <div className="review-counts-wrap">
+                  <table className="review-counts" aria-label="Move classifications">
+                    <thead>
+                      <tr>
+                        <th>Type</th>
+                        <th>White</th>
+                        <th>Black</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {CLASS_ORDER.map((cls) => (
+                        <tr key={cls}>
+                          <td className="review-class-cell">
+                            <ClassificationIcon classification={cls} />
+                            <span>{CLASS_LABEL[cls]}</span>
+                          </td>
+                          <td className="mono">{classCounts.w[cls]}</td>
+                          <td className="mono">{classCounts.b[cls]}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="review-moves-scroll">
+                  <table className="review-table" aria-label="Custom reviewed moves">
+                    <thead>
+                      <tr>
+                        <th>Ply</th>
+                        <th>Move</th>
+                        <th>Eval</th>
+                        <th>Best</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reviewReport.moves.map((m) => {
+                        const cls = classifyDelta(m.relativeDeltaCp, m.bestMoveUci === m.uci);
+                        return (
+                          <tr
+                            key={m.ply}
+                            className={reviewPly === m.ply ? 'review-row--selected' : undefined}
+                            onClick={() => {
+                              jumpToReviewPly(m.ply);
+                            }}
+                          >
+                            <td className="mono">{m.ply}</td>
+                            <td className="mono">
+                              <span
+                                className="move-class-dot"
+                                style={{ backgroundColor: CLASS_COLOR[cls] }}
+                              />{' '}
+                              {m.san}
+                            </td>
+                            <td className="mono">{formatEvalLabel(m.relativeEvalAfterWhiteCp)}</td>
+                            <td className="mono">{m.bestMoveUci ?? '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {activeReviewMove !== null && reviewClassification !== null && (
+                <div className="coach-card" data-testid="custom-coach-card">
+                  <div className="coach-card-top">
+                    <span className="coach-move-badge">
+                      <ClassificationIcon classification={reviewClassification} />
+                      <strong className="mono">{activeReviewMove.san}</strong>
+                      <span
+                        className="coach-class-tag"
+                        style={{ color: CLASS_COLOR[reviewClassification] }}
+                      >
+                        {CLASS_BADGE_SYMBOL[reviewClassification]} {CLASS_LABEL[reviewClassification]}
+                      </span>
+                    </span>
+                    <div className="controls-row">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-pressed={showBestMove}
+                        disabled={
+                          sandboxState !== null ||
+                          activeReviewMove.bestMoveUci === null ||
+                          activeReviewMove.bestMoveUci === activeReviewMove.uci
+                        }
                         onClick={() => {
-                          setAutoPlaying(false);
-                          setShowBestMove(false);
-                          setReviewPly(m.ply);
+                          setShowBestMove((v) => !v);
                         }}
                       >
-                        <td className="mono">{m.ply}</td>
-                        <td className="mono">
-                          <span
-                            className="move-class-dot"
-                            style={{ backgroundColor: CLASS_COLOR[cls] }}
-                          />{' '}
-                          {m.san}
-                        </td>
-                        <td className="mono">{formatEvalLabel(m.relativeEvalAfterWhiteCp)}</td>
-                        <td className="mono">{m.bestMoveUci ?? '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <p className="help-text">{reviewReport.note}</p>
-          </section>
-        )}
+                        {showBestMove ? 'After move' : 'Show best move'}
+                      </button>
+                      {sandboxState === null ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            const base = showBestMove
+                              ? historyStates[Math.max(0, activeReviewMove.ply - 1)]
+                              : historyStates[activeReviewMove.ply];
+                            if (base !== undefined) {
+                              setAutoPlaying(false);
+                              setSandboxState(base);
+                              setSandboxPick(null);
+                            }
+                          }}
+                        >
+                          Try it
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setSandboxState(null);
+                            setSandboxPick(null);
+                          }}
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="coach-line">
+                    {sandboxState !== null
+                      ? `Sandbox active · eval ${formatEvalLabel(relativeCpWhite)}. Play moves on the board or click Reset.`
+                      : `Eval ${formatEvalLabel(activeReviewMove.relativeEvalAfterWhiteCp)}${
+                          activeReviewMove.bestMoveUci !== null &&
+                          activeReviewMove.bestMoveUci !== activeReviewMove.uci
+                            ? ` · Best was ${activeReviewMove.bestMoveUci}`
+                            : ' · Matches engine top move'
+                        }`}
+                  </p>
+                </div>
+              )}
+
+              <p className="help-text">{reviewReport.note}</p>
+            </section>
+          );
+        })()}
 
         <MoveList
           history={liveState.history}
@@ -1139,6 +1690,9 @@ export function CustomGameView({
                   prev.length > steps ? prev.slice(0, -steps) : prev.slice(0, 1),
                 );
                 setSelectedSq(null);
+                setPremove(null);
+                setPremovePick(null);
+                setPremovePromo(null);
               }}
             >
               Undo

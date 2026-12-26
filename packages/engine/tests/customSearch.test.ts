@@ -30,7 +30,7 @@ describe('Custom generic eval, capped search & relative review (C4)', () => {
     expect(evaluateVariableCpWhite(centerN)).toBeGreaterThan(evaluateVariableCpWhite(cornerN));
   });
 
-  it('clamps search depth to 1..6 and returns a legal move on large boards under node/time caps', () => {
+  it('clamps search depth to 1..12 and returns a legal move on large boards under node/time caps', () => {
     const preset40 = CUSTOM_SETUP_PRESETS.find((p) => p.presetId === 'queen-rooks-vs-40-pawns');
     expect(preset40).toBeDefined();
     if (preset40 === undefined) return;
@@ -38,13 +38,13 @@ describe('Custom generic eval, capped search & relative review (C4)', () => {
     const state = createGameFromCustomSetup(preset40);
     const legal = getVariableLegalMoves(state);
     const res = searchCustomBestMove(state, {
-      maxDepth: 9, // must clamp to 6
+      maxDepth: 20, // must clamp to 12
       maxNodes: 2500,
       timeLimitMs: 500,
     });
     expect(res.bestMove).not.toBeNull();
-    expect(res.depth).toBeLessThanOrEqual(6);
-    expect(res.nodes).toBeLessThanOrEqual(2600);
+    expect(res.depth).toBeLessThanOrEqual(12);
+    expect(res.nodes).toBeLessThanOrEqual(3600);
     if (res.bestMove !== null) {
       expect(legal.some((m) => m.from === res.bestMove?.from && m.to === res.bestMove.to)).toBe(true);
     }

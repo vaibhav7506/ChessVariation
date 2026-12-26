@@ -46,10 +46,10 @@ export const DEFAULT_CUSTOM_BOT_DIFFICULTY: {
   readonly maxNodes: number;
 } = {
   id: 'medium',
-  label: 'Medium (d4)',
-  depth: 4,
-  timeLimitMs: 1100,
-  maxNodes: 160_000,
+  label: 'Medium (depth 5)',
+  depth: 5,
+  timeLimitMs: 900,
+  maxNodes: 600_000,
 };
 
 export const CUSTOM_BOT_DIFFICULTIES: readonly {
@@ -59,9 +59,9 @@ export const CUSTOM_BOT_DIFFICULTIES: readonly {
   readonly timeLimitMs: number;
   readonly maxNodes: number;
 }[] = [
-  { id: 'easy', label: 'Easy (d2)', depth: 2, timeLimitMs: 400, maxNodes: 25_000 },
+  { id: 'easy', label: 'Easy (depth 2)', depth: 2, timeLimitMs: 300, maxNodes: 200_000 },
   DEFAULT_CUSTOM_BOT_DIFFICULTY,
-  { id: 'hard', label: 'Hard (1.8s, d5–6)', depth: 6, timeLimitMs: 1800, maxNodes: 300_000 },
+  { id: 'hard', label: 'Hard (1.8s, d8–10 avg)', depth: 12, timeLimitMs: 1800, maxNodes: 1_500_000 },
 ];
 
 type BrushTool =
