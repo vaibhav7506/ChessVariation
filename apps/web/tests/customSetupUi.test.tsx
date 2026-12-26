@@ -32,12 +32,12 @@ describe('Custom Setup UI & Variable-Size Board (C3)', () => {
     // Make a legal pawn move on the 6x6 board (pawns start on rank 2: c2 -> c3)
     await user.click(screen.getByRole('gridcell', { name: /^c2,/ }));
     await user.click(screen.getByRole('gridcell', { name: /^c3,/ }));
-    expect(screen.getByText(/c3/)).toBeInTheDocument();
+    expect(screen.getByRole('listitem')).toHaveTextContent(/1\.\s*c3/);
 
     // Resign flow ends the game cleanly
     await user.click(screen.getByRole('button', { name: 'Resign' }));
     await user.click(screen.getByRole('button', { name: 'Confirm resign' }));
-    expect(screen.getByText(/wins by resignation/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/wins by resignation/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('shows inline validation errors when pawn is placed on its promotion row', async () => {

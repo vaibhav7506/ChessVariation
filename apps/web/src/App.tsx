@@ -10,7 +10,7 @@ import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
 import { Clock } from './components/Clock.js';
 import { CustomGameView } from './components/CustomGameView.js';
-import { CustomSetupEditor } from './components/CustomSetupEditor.js';
+import { CustomSetupEditor, type CustomOpponentConfig } from './components/CustomSetupEditor.js';
 import { EvalBar } from './components/EvalBar.js';
 import { GameControls } from './components/GameControls.js';
 import { GameOverBanner } from './components/GameOverBanner.js';
@@ -333,6 +333,7 @@ function AppContent() {
   const [customState, setCustomState] = useState<{
     readonly phase: 'editor' | 'play';
     readonly setup?: CustomSetup;
+    readonly opponent?: CustomOpponentConfig;
     readonly error?: string | null;
     readonly clockConfig: ClockConfig | null;
   } | null>(() => {
@@ -522,10 +523,11 @@ function AppContent() {
           <CustomSetupEditor
             {...(customState.setup !== undefined ? { initialSetup: customState.setup } : {})}
             initialError={customState.error ?? null}
-            onStart={(setup) => {
+            onStart={(setup, opponent) => {
               setCustomState({
                 phase: 'play',
                 setup,
+                opponent,
                 error: null,
                 clockConfig: customState.clockConfig,
               });
@@ -537,6 +539,7 @@ function AppContent() {
         ) : (
           <CustomGameView
             setup={customState.setup}
+            opponent={customState.opponent ?? { type: 'human', humanColor: 'w', botDepth: 1 }}
             clockConfig={customState.clockConfig}
             onEditSetup={(setup) => {
               setCustomState({

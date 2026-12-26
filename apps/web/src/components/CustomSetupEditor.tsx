@@ -27,10 +27,16 @@ import { useMemo, useState, type CSSProperties, type DragEvent } from 'react';
 import { ROLE_NAME } from '../game/pieceLabels.js';
 import { ChessPiece } from './PieceSprite.js';
 
+export interface CustomOpponentConfig {
+  readonly type: 'human' | 'bot';
+  readonly humanColor: Color;
+  readonly botDepth: 1 | 2;
+}
+
 export interface CustomSetupEditorProps {
   readonly initialSetup?: CustomSetup;
   readonly initialError?: string | null;
-  readonly onStart: (setup: CustomSetup) => void;
+  readonly onStart: (setup: CustomSetup, opponent: CustomOpponentConfig) => void;
   readonly onBack: () => void;
 }
 
@@ -56,6 +62,9 @@ export function CustomSetupEditor({
   const [selectedSq, setSelectedSq] = useState<Square | null>(null);
   const [dragFromSq, setDragFromSq] = useState<Square | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [opponentType, setOpponentType] = useState<'human' | 'bot'>('human');
+  const [humanColor, setHumanColor] = useState<Color>('w');
+  const [botDepth, setBotDepth] = useState<1 | 2>(1);
 
   const dims: BoardDims = useMemo(
     () => ({ width: setup.width, height: setup.height }),
@@ -399,6 +408,83 @@ export function CustomSetupEditor({
             </ul>
           )}
 
+          <div className="custom-turn-row">
+            <span className="field-label">Opponent</span>
+            <div className="preset-row" role="group" aria-label="Custom opponent">
+              <button
+                type="button"
+                className="preset-btn"
+                aria-pressed={opponentType === 'human'}
+                onClick={() => {
+                  setOpponentType('human');
+                }}
+              >
+                Pass &amp; Play
+              </button>
+              <button
+                type="button"
+                className="preset-btn"
+                aria-pressed={opponentType === 'bot'}
+                onClick={() => {
+                  setOpponentType('bot');
+                }}
+              >
+                vs Bot (depth 1–2)
+              </button>
+            </div>
+            {opponentType === 'bot' && (
+              <>
+                <div className="preset-row" role="group" aria-label="Bot depth">
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    aria-pressed={botDepth === 1}
+                    onClick={() => {
+                      setBotDepth(1);
+                    }}
+                  >
+                    Depth 1
+                  </button>
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    aria-pressed={botDepth === 2}
+                    onClick={() => {
+                      setBotDepth(2);
+                    }}
+                  >
+                    Depth 2
+                  </button>
+                </div>
+                <div className="preset-row" role="group" aria-label="Play as">
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    aria-pressed={humanColor === 'w'}
+                    onClick={() => {
+                      setHumanColor('w');
+                    }}
+                  >
+                    Play White
+                  </button>
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    aria-pressed={humanColor === 'b'}
+                    onClick={() => {
+                      setHumanColor('b');
+                    }}
+                  >
+                    Play Black
+                  </button>
+                </div>
+                <p className="help-text">
+                  Custom bot uses generic eval (no 8×8 PST, no Stockfish) capped at depth 1–2 with node/time limits.
+                </p>
+              </>
+            )}
+          </div>
+
           <div className="controls-row custom-actions-row">
             <button
               type="button"
@@ -414,7 +500,7 @@ export function CustomSetupEditor({
               className="btn btn-primary"
               disabled={!validation.ok}
               onClick={() => {
-                onStart(setup);
+                onStart(setup, { type: opponentType, humanColor, botDepth });
               }}
             >
               Start Custom Game
@@ -471,12 +557,12 @@ export function CustomSetupEditor({
                     }}
                   >
                     {f === 0 && (
-                      <span className="coord coord--rank" aria-hidden="true">
+                      <span className="square-coord square-coord--rank" aria-hidden="true">
                         {VAR_RANKS[r]}
                       </span>
                     )}
                     {r === 0 && (
-                      <span className="coord coord--file" aria-hidden="true">
+                      <span className="square-coord square-coord--file" aria-hidden="true">
                         {VAR_FILES[f]}
                       </span>
                     )}

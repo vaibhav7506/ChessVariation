@@ -1,10 +1,17 @@
 import {
+  applyVariableMove,
   createGame,
+  createGameFromCustomSetup,
+  parseUciDims,
+  reviewCustomGame,
   reviewHiddenQueenGame,
   reviewStandardGame,
   searchBestMove,
+  searchCustomBestMove,
   searchHiddenQueenFromView,
   standardRuleset,
+  type CustomGameReviewReport,
+  type CustomSetup,
   type GameReviewReport,
   type HiddenQueenPublicVariantState,
   type HiddenQueenSetupConfig,
@@ -41,6 +48,22 @@ export type EngineWorkerRequest =
       readonly depth: number;
       readonly timePerPlyMs: number;
       readonly sampleCount: number;
+    }
+  | {
+      readonly type: 'search-custom';
+      readonly id: number;
+      readonly setup: CustomSetup;
+      readonly moveUcis: readonly string[];
+      readonly maxDepth: number;
+      readonly maxNodes: number;
+      readonly timeLimitMs: number;
+    }
+  | {
+      readonly type: 'review-custom';
+      readonly id: number;
+      readonly setup: CustomSetup;
+      readonly moveUcis: readonly string[];
+      readonly maxDepth: number;
     };
 
 export type EngineWorkerResponse =
@@ -72,6 +95,11 @@ export type EngineWorkerResponse =
       readonly type: 'review-result';
       readonly id: number;
       readonly report: GameReviewReport;
+    }
+  | {
+      readonly type: 'custom-review-result';
+      readonly id: number;
+      readonly report: CustomGameReviewReport;
     }
   | {
       readonly type: 'error';
@@ -170,6 +198,39 @@ self.onmessage = (event: MessageEvent<EngineWorkerRequest>) => {
               });
         flushBatch(req.history.length, req.history.length);
         post({ type: 'review-result', id: req.id, report });
+        return;
+      }
+
+      case 'search-custom': {
+        let state = createGameFromCustomSetup(req.setup);
+        for (const uci of req.moveUcis) {
+          state = applyVariableMove(state, parseUciDims(uci, state.dims));
+        }
+        const res = searchCustomBestMove(state, {
+          maxDepth: req.maxDepth,
+          maxNodes: req.maxNodes,
+          timeLimitMs: req.timeLimitMs,
+        });
+        post({
+          type: 'search-result',
+          id: req.id,
+          bestMoveUci: res.bestMoveUci,
+          scoreCp: res.relativeEvalCpWhite,
+          depth: res.depth,
+          nodes: res.nodes,
+        });
+        return;
+      }
+
+      case 'review-custom': {
+        const report = reviewCustomGame(req.setup, req.moveUcis, {
+          maxDepth: req.maxDepth,
+        });
+        post({
+          type: 'custom-review-result',
+          id: req.id,
+          report,
+        });
         return;
       }
     }

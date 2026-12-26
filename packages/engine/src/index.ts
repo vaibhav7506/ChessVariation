@@ -198,3 +198,19 @@ export {
   type CustomSetupValidationResult,
   type RoleCounts,
 } from './customSetup.js';
+export {
+  CUSTOM_MATE_SCORE,
+  evaluateVariableCpWhite,
+  evaluateVariableForTurn,
+} from './search/customEval.js';
+export {
+  DEFAULT_CUSTOM_MAX_DEPTH,
+  DEFAULT_CUSTOM_MAX_NODES,
+  DEFAULT_CUSTOM_TIME_LIMIT_MS,
+  reviewCustomGame,
+  searchCustomBestMove,
+  type CustomGameReviewReport,
+  type CustomReviewedMove,
+  type CustomSearchOptions,
+  type CustomSearchResult,
+} from './search/customSearch.js';
