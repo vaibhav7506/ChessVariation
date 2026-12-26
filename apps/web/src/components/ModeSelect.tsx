@@ -13,8 +13,10 @@ import { ChessPiece } from './PieceSprite.js';
 
 export function ModeSelect({
   onOpenOnline,
+  onOpenCustom,
 }: {
   readonly onOpenOnline?: (ruleset: GameModeId) => void;
+  readonly onOpenCustom?: (clockConfig: ClockConfig | null) => void;
 }) {
   const { dispatch } = useGame();
   const [selectedMode, setSelectedMode] = useState<GameModeId>('standard');
@@ -150,6 +152,34 @@ export function ModeSelect({
               Start Elo test game
             </button>
           </div>
+
+          {onOpenCustom !== undefined && (
+            <div className="mode-card">
+              <div className="mode-card-header">
+                <h3 className="mode-card-title">Custom Setup</h3>
+                <span className="badge">4×4 – 12×12</span>
+              </div>
+              <p className="mode-card-desc">
+                Build any board size from 4×4 to 12×12 and pick exact piece counts for each side
+                (e.g. Queen &amp; Rooks vs 40 Pawns). Presets and share links included.
+              </p>
+              <div className="rule-pills">
+                <span className="rule-pill">Drag editor</span>
+                <span className="rule-pill">5 presets</span>
+                <span className="rule-pill">Share URL</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ alignSelf: 'flex-start', marginTop: 'auto' }}
+                onClick={() => {
+                  onOpenCustom(selectedClock);
+                }}
+              >
+                Open Custom Setup
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="mode-setup-bar">

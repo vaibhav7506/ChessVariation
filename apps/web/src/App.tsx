@@ -1,8 +1,16 @@
-import { squareToAlgebraic, type Color, type PieceId } from '@hidden-queen/engine';
+import {
+  decodeCustomSetupFromUrlParam,
+  squareToAlgebraic,
+  type Color,
+  type CustomSetup,
+  type PieceId,
+} from '@hidden-queen/engine';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
 import { Clock } from './components/Clock.js';
+import { CustomGameView } from './components/CustomGameView.js';
+import { CustomSetupEditor } from './components/CustomSetupEditor.js';
 import { EvalBar } from './components/EvalBar.js';
 import { GameControls } from './components/GameControls.js';
 import { GameOverBanner } from './components/GameOverBanner.js';
@@ -21,6 +29,7 @@ import {
   type EvalBarDisplay,
 } from './game/evalBar.js';
 import { GameProvider, useGame } from './game/GameContext.js';
+import type { ClockConfig } from './game/gameTypes.js';
 import {
   BOARD_3D_THEMES,
   loadBoard3DThemePreference,
@@ -321,13 +330,35 @@ function AppContent() {
     }
     return null;
   });
+  const [customState, setCustomState] = useState<{
+    readonly phase: 'editor' | 'play';
+    readonly setup?: CustomSetup;
+    readonly error?: string | null;
+    readonly clockConfig: ClockConfig | null;
+  } | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const customParam = params.get('custom');
+    if (customParam !== null && customParam.trim().length > 0) {
+      try {
+        const decoded = decodeCustomSetupFromUrlParam(customParam);
+        return { phase: 'editor', setup: decoded, error: null, clockConfig: null };
+      } catch {
+        return {
+          phase: 'editor',
+          error: 'Shared custom setup link could not be decoded.',
+          clockConfig: null,
+        };
+      }
+    }
+    return null;
+  });
 
-  const isInGame = onlineState !== null || snapshot.screen === 'playing';
-  const isReviewOpen = onlineState === null && snapshot.review.open;
+  const isInGame = onlineState !== null || customState?.phase === 'play' || snapshot.screen === 'playing';
+  const isReviewOpen = onlineState === null && customState === null && snapshot.review.open;
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [snapshot.screen, onlineState]);
+  }, [snapshot.screen, onlineState, customState?.phase]);
 
   useEffect(() => {
     const applied = highContrast ? 'high-contrast' : theme;
@@ -377,44 +408,48 @@ function AppContent() {
           <label htmlFor="view-mode-select" className="sr-only">
             Board view
           </label>
-          <select
-            id="view-mode-select"
-            className="theme-select view-mode-select"
-            aria-label="Board view"
-            value={viewMode}
-            onChange={(e) => {
-              const next = e.target.value as BoardViewMode;
-              if (!hasWebGL2 && next !== '2d') {
-                setViewMode('2d');
-                return;
-              }
-              setViewMode(next);
-            }}
-          >
-            <option value="3d-perspective" disabled={!hasWebGL2}>3D View</option>
-            <option value="3d-top-down" disabled={!hasWebGL2}>Top-Down 3D</option>
-            <option value="2d">2D Flat</option>
-          </select>
-          {viewMode !== '2d' && (
+          {customState === null && (
             <>
-              <label htmlFor="board3d-theme-select" className="sr-only">
-                3D board theme
-              </label>
               <select
-                id="board3d-theme-select"
-                className="theme-select board3d-theme-select"
-                aria-label="3D board theme"
-                value={board3DTheme}
+                id="view-mode-select"
+                className="theme-select view-mode-select"
+                aria-label="Board view"
+                value={viewMode}
                 onChange={(e) => {
-                  setBoard3DTheme(e.target.value as Board3DThemeId);
+                  const next = e.target.value as BoardViewMode;
+                  if (!hasWebGL2 && next !== '2d') {
+                    setViewMode('2d');
+                    return;
+                  }
+                  setViewMode(next);
                 }}
               >
-                {BOARD_3D_THEMES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
+                <option value="3d-perspective" disabled={!hasWebGL2}>3D View</option>
+                <option value="3d-top-down" disabled={!hasWebGL2}>Top-Down 3D</option>
+                <option value="2d">2D Flat</option>
               </select>
+              {viewMode !== '2d' && (
+                <>
+                  <label htmlFor="board3d-theme-select" className="sr-only">
+                    3D board theme
+                  </label>
+                  <select
+                    id="board3d-theme-select"
+                    className="theme-select board3d-theme-select"
+                    aria-label="3D board theme"
+                    value={board3DTheme}
+                    onChange={(e) => {
+                      setBoard3DTheme(e.target.value as Board3DThemeId);
+                    }}
+                  >
+                    {BOARD_3D_THEMES.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             </>
           )}
           <label htmlFor="piece-set-select" className="sr-only">
@@ -482,10 +517,47 @@ function AppContent() {
             setOnlineState(null);
           }}
         />
+      ) : customState !== null ? (
+        customState.phase === 'editor' || customState.setup === undefined ? (
+          <CustomSetupEditor
+            {...(customState.setup !== undefined ? { initialSetup: customState.setup } : {})}
+            initialError={customState.error ?? null}
+            onStart={(setup) => {
+              setCustomState({
+                phase: 'play',
+                setup,
+                error: null,
+                clockConfig: customState.clockConfig,
+              });
+            }}
+            onBack={() => {
+              setCustomState(null);
+            }}
+          />
+        ) : (
+          <CustomGameView
+            setup={customState.setup}
+            clockConfig={customState.clockConfig}
+            onEditSetup={(setup) => {
+              setCustomState({
+                phase: 'editor',
+                setup,
+                error: null,
+                clockConfig: customState.clockConfig,
+              });
+            }}
+            onExit={() => {
+              setCustomState(null);
+            }}
+          />
+        )
       ) : snapshot.screen === 'mode-select' ? (
         <ModeSelect
           onOpenOnline={(ruleset) => {
             setOnlineState({ ruleset });
+          }}
+          onOpenCustom={(clockConfig) => {
+            setCustomState({ phase: 'editor', error: null, clockConfig });
           }}
         />
         ) : (
