@@ -218,7 +218,7 @@ export function startRevealVfx(params: {
       metalness: 0.94,
       roughness: 0.22,
       emissive: goldEmissiveColor.clone(),
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.45,
     });
     localMats.push(staticGoldMat);
 
@@ -252,7 +252,7 @@ export function startRevealVfx(params: {
           staticGoldMat.metalness = THREE.MathUtils.lerp(0.94, teamTargetMetalness, blend);
           staticGoldMat.roughness = THREE.MathUtils.lerp(0.22, teamTargetRoughness, blend);
           staticGoldMat.emissive.lerpColors(goldEmissiveColor, blackEmissiveZero, blend);
-          staticGoldMat.emissiveIntensity = 0.65 * (1 - blend);
+          staticGoldMat.emissiveIntensity = 0.45 * (1 - blend);
           ringMat.opacity = 0.92 * (1 - blend);
         } else {
           ringMat.opacity = 0.92 * timeline.goldAmount;
@@ -365,9 +365,9 @@ export function startRevealVfx(params: {
     bumpScale: 0.008,
     roughnessMap: tex.brushedBrassRoughness,
     metalness: 0.94,
-    roughness: 0.2,
+    roughness: 0.22,
     emissive: goldEmissiveColor.clone(),
-    emissiveIntensity: 1.45,
+    emissiveIntensity: 0.78,
   });
   localMats.push(goldQueenMat);
   const queenActor = buildPieceGroup('q', color, geos, mats, true);
@@ -492,7 +492,7 @@ export function startRevealVfx(params: {
           queenActor.rotation.y = Math.PI * 2.8 + qt * Math.PI * 1.2;
           goldQueenMat.color.copy(goldBaseColor);
           goldQueenMat.emissive.copy(goldEmissiveColor);
-          goldQueenMat.emissiveIntensity = 1.45;
+          goldQueenMat.emissiveIntensity = 0.78;
           setUniform(coneMat, 'uOpacity', 0.44 * (1 - qt * 0.32));
           ribbons.forEach((r, idx) => {
             r.visible = true;
@@ -524,7 +524,7 @@ export function startRevealVfx(params: {
         goldQueenMat.roughness = 0.2;
         goldQueenMat.emissive.copy(goldEmissiveColor);
         // Gentle golden shimmer pulse across the full 1s hold
-        goldQueenMat.emissiveIntensity = 1.18 + Math.sin(ht * Math.PI * 3) * 0.18;
+        goldQueenMat.emissiveIntensity = 0.62 + Math.sin(ht * Math.PI * 3) * 0.12;
         setUniform(coneMat, 'uOpacity', 0.26);
         ribbons.forEach((r) => {
           r.visible = false;
@@ -553,9 +553,9 @@ export function startRevealVfx(params: {
 
       goldQueenMat.color.lerpColors(goldBaseColor, teamTargetColor, blend);
       goldQueenMat.metalness = THREE.MathUtils.lerp(0.94, teamTargetMetalness, blend);
-      goldQueenMat.roughness = THREE.MathUtils.lerp(0.2, teamTargetRoughness, blend);
+      goldQueenMat.roughness = THREE.MathUtils.lerp(0.22, teamTargetRoughness, blend);
       goldQueenMat.emissive.lerpColors(goldEmissiveColor, blackEmissiveZero, blend);
-      goldQueenMat.emissiveIntensity = 1.15 * (1 - blend);
+      goldQueenMat.emissiveIntensity = 0.62 * (1 - blend);
 
       setUniform(coneMat, 'uOpacity', 0.26 * (1 - blend));
       setUniform(wave1Mat, 'uOpacity', 0.4 * (1 - blend));

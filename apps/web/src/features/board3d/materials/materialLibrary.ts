@@ -57,10 +57,10 @@ export function createMaterialLibrary(
     bumpMap: lightSet.bumpMap,
     bumpScale: 0.008,
     roughnessMap: lightSet.roughnessMap,
-    roughness: themeId === 'obsidian-brass' ? 0.58 : 0.44,
+    roughness: themeId === 'obsidian-brass' ? 0.62 : 0.54,
     metalness: 0.02,
-    clearcoat: themeId === 'obsidian-brass' ? 0.14 : 0.32,
-    clearcoatRoughness: 0.24,
+    clearcoat: themeId === 'obsidian-brass' ? 0.08 : 0.14,
+    clearcoatRoughness: 0.42,
   });
 
   const darkTile = new THREE.MeshPhysicalMaterial({
@@ -68,10 +68,10 @@ export function createMaterialLibrary(
     bumpMap: darkSet.bumpMap,
     bumpScale: 0.01,
     roughnessMap: darkSet.roughnessMap,
-    roughness: 0.42,
-    metalness: 0.04,
-    clearcoat: 0.34,
-    clearcoatRoughness: 0.22,
+    roughness: 0.50,
+    metalness: 0.03,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.40,
   });
 
   const frameWood = new THREE.MeshStandardMaterial({
@@ -106,10 +106,10 @@ export function createMaterialLibrary(
     bumpMap: tex.creamMarble.bumpMap,
     bumpScale: 0.016,
     roughnessMap: tex.creamMarble.roughnessMap,
-    roughness: 0.30,
+    roughness: 0.36,
     metalness: 0.02,
-    clearcoat: 0.34,
-    clearcoatRoughness: 0.22,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.32,
   });
 
   // Black — Satin Charcoal Ebony Wood matching pieces/*.png
@@ -119,10 +119,10 @@ export function createMaterialLibrary(
     bumpMap: tex.ebonyWood.bumpMap,
     bumpScale: 0.012,
     roughnessMap: tex.ebonyWood.roughnessMap,
-    roughness: 0.32,
+    roughness: 0.36,
     metalness: 0.05,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.24,
+    clearcoat: 0.20,
+    clearcoatRoughness: 0.32,
   });
 
   // Burnished Brass collars, rings, finials, bridle, cross, corner brackets
@@ -131,8 +131,8 @@ export function createMaterialLibrary(
     bumpMap: tex.brushedBrassBump,
     bumpScale: 0.008,
     roughnessMap: tex.brushedBrassRoughness,
-    metalness: 0.92,
-    roughness: 0.22,
+    metalness: 0.86,
+    roughness: 0.34,
   });
 
   // Pedestal base mahogany/walnut plinth
@@ -163,7 +163,7 @@ export function createMaterialLibrary(
     clearcoat: 0.85,
     clearcoatRoughness: 0.08,
     emissive: 0x3a2e18,
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.06,
   });
 
   // Molten gold material used during Stage 3–4 reveal and cool-down

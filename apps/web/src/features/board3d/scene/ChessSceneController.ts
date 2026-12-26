@@ -3,6 +3,7 @@ import { algebraicToSquare, fileOf, rankOf } from '@hidden-queen/engine';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { buildBoard3D, squareToWorldXZ, type Board3DAssembly } from '../geometry/boardBuilder.js';
@@ -128,7 +129,7 @@ export class ChessSceneController {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 0.9;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.className = 'board3d-canvas';
@@ -150,13 +151,14 @@ export class ChessSceneController {
     const roomEnv = new RoomEnvironment();
     this.envRT = this.pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.55;
     roomEnv.dispose();
 
-    // Studio three-point lighting matching the moody warm key / cool fill / ebony rim setup
-    const hemi = new THREE.HemisphereLight(0xeae0d0, 0x1b1e24, 0.42);
+    // Studio three-point lighting balanced to avoid specular blowout on marble & brass
+    const hemi = new THREE.HemisphereLight(0xeae0d0, 0x1b1e24, 0.36);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xffeed6, 1.82);
+    const key = new THREE.DirectionalLight(0xffeed6, 1.38);
     key.position.set(6.5, 11.5, 7.5);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -171,12 +173,12 @@ export class ChessSceneController {
     key.shadow.normalBias = 0.025;
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight(0xb2cae8, 0.56);
+    const fill = new THREE.DirectionalLight(0xb2cae8, 0.44);
     fill.position.set(-7.5, 6.0, -4.0);
     this.scene.add(fill);
 
     // Subtle warm back-rim light so Black Ebony pieces keep crisp silhouettes
-    const rim = new THREE.DirectionalLight(0xffd7a0, 0.95);
+    const rim = new THREE.DirectionalLight(0xffd7a0, 0.68);
     rim.position.set(-3.0, 5.5, -8.5);
     this.scene.add(rim);
 
@@ -188,7 +190,8 @@ export class ChessSceneController {
     this.scene.add(this.boardAssembly.root);
     this.scene.add(this.pieceLayer);
 
-    // Selective bloom (high threshold so ONLY HDR gold blooms)
+    // Selective bloom (enabled ONLY during an active reveal VFX) + OutputPass
+    // so ACESFilmicToneMapping and sRGB conversion always apply accurately.
     const gl = this.renderer.getContext();
     this.bloomEnabled = shouldEnableBloom(gl);
     if (this.bloomEnabled) {
@@ -198,11 +201,13 @@ export class ChessSceneController {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.42, // strength
-        0.38, // radius
-        1.05, // threshold >= 1.0 so board/ivory stay razor sharp
+        0.14, // subtle reveal-only strength
+        0.24, // tight radius
+        1.75, // high threshold so tiles, ivory, and brass corners never bloom
       );
+      this.bloomPass.enabled = false;
       this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
     }
 
     // Bind pointer listeners
@@ -627,6 +632,9 @@ export class ChessSceneController {
 
   private renderFrame(): void {
     if (this.composer !== null && this.bloomEnabled) {
+      if (this.bloomPass !== null) {
+        this.bloomPass.enabled = this.activeReveal !== null;
+      }
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
