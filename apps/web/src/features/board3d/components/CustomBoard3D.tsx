@@ -83,7 +83,7 @@ export function CustomBoard3D({
       svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
       const strokeW = Math.max(3.5, Math.min(8, width * 0.012));
 
-      let playedParsed: ReturnType<typeof parseUciDims> | null = null;
+      let playedParsed: ReturnType<typeof parseUciDims> | null;
       try {
         playedParsed = parseUciDims(reviewOverlay.uci, dims);
       } catch {

@@ -108,7 +108,7 @@ function orderMoves(
 ): Move[] {
   const scored = moves.map((m) => {
     const uci = formatUciDims(m, state.dims);
-    let score = 0;
+    let score: number;
     if (ttBestUci !== null && uci === ttBestUci) {
       score = 1_000_000;
     } else if (m.capturedRole !== undefined) {

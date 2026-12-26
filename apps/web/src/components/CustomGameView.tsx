@@ -34,8 +34,8 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
-  type FormEvent,
   type KeyboardEvent,
+  type SubmitEvent,
 } from 'react';
 import type { Board3DThemeId, BoardViewMode } from '../features/board3d/types.js';
 import { cpToWhiteWinProb01, formatEvalLabel } from '../game/evalBar.js';
@@ -190,7 +190,7 @@ export function CustomGameView({
     let w = 0;
     let b = 0;
     for (const p of displayedState.board) {
-      if (p === null || p === undefined) continue;
+      if (p === null) continue;
       if (p.color === 'w') w += MAT_VAL[p.role];
       else b += MAT_VAL[p.role];
     }
@@ -235,25 +235,26 @@ export function CustomGameView({
 
   // Review autoplay
   useEffect(() => {
-    if (!autoPlaying || !isReviewing || reviewReport === null || reviewPly === null) return;
-    if (reviewPly >= reviewReport.moves.length) {
-      setAutoPlaying(false);
-      return;
-    }
+    if (!autoPlaying || !isReviewing) return;
+    const totalMoves = reviewReport.moves.length;
     const id = window.setInterval(() => {
       setReviewPly((prev) => {
-        if (prev === null || reviewReport === null || prev >= reviewReport.moves.length) {
+        if (prev === null || prev >= totalMoves) {
           setAutoPlaying(false);
           return prev;
         }
         setShowBestMove(false);
-        return prev + 1;
+        const next = prev + 1;
+        if (next >= totalMoves) {
+          setAutoPlaying(false);
+        }
+        return next;
       });
     }, 1000);
     return () => {
       window.clearInterval(id);
     };
-  }, [autoPlaying, isReviewing, reviewPly, reviewReport]);
+  }, [autoPlaying, isReviewing, reviewReport]);
 
   const applyMoveRecord = useCallback(
     (chosenFrom: Square, chosenTo: Square, promotion?: PromotionRole): boolean => {
@@ -450,7 +451,7 @@ export function CustomGameView({
     setDragFromSq(null);
   };
 
-  const handleSanSubmit = (e: FormEvent) => {
+  const handleSanSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const token = sanInput.trim();
     if (token.length === 0 || isFinished || isBotTurn || isReviewing) return;
@@ -751,7 +752,7 @@ export function CustomGameView({
               })}
 
               {reviewOverlay !== null && (() => {
-                let p: ReturnType<typeof parseUciDims> | null = null;
+                let p: ReturnType<typeof parseUciDims> | null;
                 try {
                   p = parseUciDims(reviewOverlay.uci, dims);
                 } catch {
