@@ -47,6 +47,32 @@ export interface ChessSceneCallbacks {
 const SLIDE_DURATION_MS = 165;
 const ORBIT_DURATION_MS = 450;
 
+export interface PendingDragDrop {
+  readonly pieceId: PieceId;
+  readonly from: Square;
+  readonly to: Square;
+  readonly atMs: number;
+}
+
+/**
+ * Pure helper deciding whether a piece moving `from -> to` in `syncState`
+ * matches a just-completed drag-and-drop and should be placed directly
+ * without snapping back or playing the slide animation.
+ */
+export function matchesPendingDragDrop(
+  pending: PendingDragDrop | null,
+  pieceId: PieceId,
+  from: Square,
+  to: Square,
+): boolean {
+  return (
+    pending !== null &&
+    pending.pieceId === pieceId &&
+    pending.from === from &&
+    pending.to === to
+  );
+}
+
 /**
  * Pure Three.js real-time 3D chess board controller.
  * - Uses `RoomEnvironment` + `PMREMGenerator` (zero external HDRI/image fetches).
@@ -79,17 +105,17 @@ export class ChessSceneController {
   private lastReplayTrigger = 0;
   private activeReveal: ActiveRevealHandle | null = null;
 
-  // Camera orbit animation state (framed so all 4 corners & engraved rails stay unclipped)
+  // Camera orbit animation state (high playable 3D angle so pieces never obscure squares behind them)
   private camAzimuth = 0;
   private camTargetAzimuth = 0;
-  private camPitch = THREE.MathUtils.degToRad(43);
-  private camTargetPitch = THREE.MathUtils.degToRad(43);
-  private camRadius = 15.2;
-  private camTargetRadius = 15.2;
+  private camPitch = THREE.MathUtils.degToRad(58);
+  private camTargetPitch = THREE.MathUtils.degToRad(58);
+  private camRadius = 20.0;
+  private camTargetRadius = 20.0;
   private camAnimStartMs = 0;
   private camFromAzimuth = 0;
-  private camFromPitch = THREE.MathUtils.degToRad(43);
-  private camFromRadius = 15.2;
+  private camFromPitch = THREE.MathUtils.degToRad(58);
+  private camFromRadius = 20.0;
   private camAnimating = false;
 
   // Pointer interaction (raycast hover, click, drag on Y=0 plane)
@@ -103,6 +129,7 @@ export class ChessSceneController {
     readonly startY: number;
     moved: boolean;
   } | null = null;
+  private pendingDragDrop: PendingDragDrop | null = null;
 
   private rafId: number | null = null;
   private resizeObserver: ResizeObserver;
@@ -142,7 +169,7 @@ export class ChessSceneController {
     this.scene.background = new THREE.Color(this.getBackdropColor(initialTheme));
     this.scene.fog = new THREE.FogExp2(this.getBackdropColor(initialTheme), 0.022);
 
-    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 60);
+    this.camera = new THREE.PerspectiveCamera(30, width / height, 0.5, 70);
     this.applyCameraPose();
 
     // Procedural RoomEnvironment reflections (zero external HDRI)
@@ -259,7 +286,7 @@ export class ChessSceneController {
     const x = Math.sin(this.camAzimuth) * horiz;
     const z = Math.cos(this.camAzimuth) * horiz;
     this.camera.position.set(x, y, z);
-    this.camera.lookAt(0, -0.05, 0);
+    this.camera.lookAt(0, 0, 0);
   }
 
   private kickCameraTransition(
@@ -358,8 +385,8 @@ export class ChessSceneController {
     const targetPitch =
       state.cameraMode === 'top-down'
         ? THREE.MathUtils.degToRad(84)
-        : THREE.MathUtils.degToRad(43);
-    const targetRadius = state.cameraMode === 'top-down' ? 15.6 : 15.2;
+        : THREE.MathUtils.degToRad(58);
+    const targetRadius = state.cameraMode === 'top-down' ? 19.6 : 20.0;
     this.kickCameraTransition(targetAz, targetPitch, targetRadius, state.reducedMotion);
 
     const nowMs = performance.now();
@@ -399,9 +426,20 @@ export class ChessSceneController {
           this.pieceLayer.add(existing.group);
         }
         if (existing.square !== sq) {
+          const skipSlide = matchesPendingDragDrop(
+            this.pendingDragDrop,
+            p.id,
+            existing.square,
+            sq,
+          );
           const fromPos = squareToWorldXZ(existing.square);
           existing.square = sq;
-          if (!state.reducedMotion) {
+          if (skipSlide) {
+            this.pendingDragDrop = null;
+            existing.slide = null;
+            existing.group.position.set(targetPos.x, 0, targetPos.z);
+            existing.group.rotation.x = 0;
+          } else if (!state.reducedMotion) {
             existing.slide = {
               fromX: fromPos.x,
               fromZ: fromPos.z,
@@ -415,6 +453,20 @@ export class ChessSceneController {
             existing.group.position.set(targetPos.x, 0, targetPos.z);
           }
         }
+      }
+    }
+
+    // If a dragged move was rejected, illegal, or queued as a premove, snap
+    // the piece cleanly back to its real board square.
+    if (this.pendingDragDrop !== null) {
+      const pending = this.pendingDragDrop;
+      this.pendingDragDrop = null;
+      const pendingEntry = this.piecesById.get(pending.pieceId);
+      if (pendingEntry !== undefined) {
+        const home = squareToWorldXZ(pendingEntry.square);
+        pendingEntry.slide = null;
+        pendingEntry.group.position.set(home.x, 0, home.z);
+        pendingEntry.group.rotation.x = 0;
       }
     }
 
@@ -533,15 +585,29 @@ export class ChessSceneController {
     const active = this.dragPiece;
     this.dragPiece = null;
     const entry = this.piecesById.get(active.id);
-    if (entry !== undefined) {
-      const home = squareToWorldXZ(entry.square);
-      entry.group.position.set(home.x, 0, home.z);
-      entry.group.rotation.x = 0;
-    }
     const { square } = this.getSquareFromPointer(event);
     if (active.moved && square !== null && square !== active.fromSq) {
+      // Place the piece directly on the drop square (no snap-back + re-slide).
+      // syncState() or tick() restores `home` if the move is illegal/rejected.
+      if (entry !== undefined) {
+        const dropPos = squareToWorldXZ(square);
+        entry.slide = null;
+        entry.group.position.set(dropPos.x, 0, dropPos.z);
+        entry.group.rotation.x = 0;
+      }
+      this.pendingDragDrop = {
+        pieceId: active.id,
+        from: active.fromSq,
+        to: square,
+        atMs: performance.now(),
+      };
       this.callbacks.onDragMove(active.fromSq, square);
     } else {
+      if (entry !== undefined) {
+        const home = squareToWorldXZ(entry.square);
+        entry.group.position.set(home.x, 0, home.z);
+        entry.group.rotation.x = 0;
+      }
       this.callbacks.onSquareClick(active.fromSq);
     }
     this.ensureLoop();
@@ -578,9 +644,27 @@ export class ChessSceneController {
 
     // 2. Parabolic piece glide & smooth selected-piece lift (+0.32 units)
     const selSq = this.currentState?.highlights.selectedSquare ?? null;
+    if (this.pendingDragDrop !== null) {
+      if (nowMs - this.pendingDragDrop.atMs > 80) {
+        const dropped = this.pendingDragDrop;
+        this.pendingDragDrop = null;
+        const droppedEntry = this.piecesById.get(dropped.pieceId);
+        if (droppedEntry !== undefined) {
+          const home = squareToWorldXZ(droppedEntry.square);
+          droppedEntry.slide = null;
+          droppedEntry.group.position.set(home.x, 0, home.z);
+          droppedEntry.group.rotation.x = 0;
+        }
+      } else {
+        needsNext = true;
+      }
+    }
     for (const entry of this.piecesById.values()) {
       if (this.dragPiece !== null && this.dragPiece.id === entry.id && this.dragPiece.moved) {
         needsNext = true;
+        continue;
+      }
+      if (this.pendingDragDrop !== null && this.pendingDragDrop.pieceId === entry.id) {
         continue;
       }
       if (entry.slide !== null) {

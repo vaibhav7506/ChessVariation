@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
 import { Board3D } from '../src/features/board3d/components/Board3D.js';
+import { matchesPendingDragDrop } from '../src/features/board3d/scene/ChessSceneController.js';
 import {
   assertPlayerViewFor3D,
   BOARD_3D_THEME_STORAGE_KEY,
@@ -95,6 +96,17 @@ describe('Board3D safety, fallback, and PlayerView-only contract', () => {
     await waitFor(() => {
       expect(onFallback).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('matches only the exact piece/from/to drag-and-drop so 3D places drops directly without sliding', () => {
+    const pieceId = asPieceId('w-p-e2');
+    const pending = { pieceId, from: 12, to: 28, atMs: 100 };
+
+    expect(matchesPendingDragDrop(pending, pieceId, 12, 28)).toBe(true);
+    expect(matchesPendingDragDrop(pending, asPieceId('w-p-d2'), 12, 28)).toBe(false);
+    expect(matchesPendingDragDrop(pending, pieceId, 12, 20)).toBe(false);
+    expect(matchesPendingDragDrop(pending, pieceId, 20, 28)).toBe(false);
+    expect(matchesPendingDragDrop(null, pieceId, 12, 28)).toBe(false);
   });
 
   it('respects prefers-reduced-motion media query without throwing during mount', async () => {
