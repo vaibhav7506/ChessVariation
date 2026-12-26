@@ -54,10 +54,12 @@ import {
   type SandboxSession,
 } from './sandbox.js';
 import {
-  loadMutedPreference,
-  playChessSound,
-  saveMutedPreference,
-} from './sound.js';
+  loadSoundEnabled,
+  loadSoundVolume,
+  saveSoundEnabled,
+  saveSoundVolume,
+} from '../shared/audio/soundEngine.js';
+import { useBoardSounds } from '../shared/audio/useBoardSounds.js';
 import { EngineWorkerClient } from './workerClient.js';
 
 interface GameContextValue {
@@ -67,6 +69,10 @@ interface GameContextValue {
   readonly cancelReview: () => void;
   readonly muted: boolean;
   readonly toggleMute: () => void;
+  readonly soundEnabled: boolean;
+  readonly toggleSound: () => void;
+  readonly soundVolume: number;
+  readonly setSoundVolume: (volume: number) => void;
   readonly showEval: boolean;
   readonly toggleShowEval: () => void;
   readonly liveEvalAvailability: LiveEvalAvailability;
@@ -98,9 +104,9 @@ export function GameProvider({
   const ownedClientRef = useRef<EngineWorkerClient | null>(null);
   const ownedEvalClientRef = useRef<EvalWorkerClient | null>(null);
   const stateRef = useRef(state);
-  const prevHistoryLenRef = useRef(0);
-  const mutedRef = useRef(false);
-  const [muted, setMuted] = useState(() => loadMutedPreference());
+  const [soundEnabled, setSoundEnabled] = useState(() => loadSoundEnabled());
+  const [soundVolume, setSoundVolumeState] = useState(() => loadSoundVolume());
+  const muted = !soundEnabled;
   const [showEval, setShowEval] = useState(() => loadShowEvalPreference());
   const [liveEvalRecord, setLiveEvalRecord] = useState<
     (LiveEvalState & { readonly sessionKey: string }) | null
@@ -119,16 +125,20 @@ export function GameProvider({
     stateRef.current = state;
   });
 
-  useEffect(() => {
-    mutedRef.current = muted;
-  }, [muted]);
-
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
+  const toggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
       const next = !prev;
-      saveMutedPreference(next);
+      saveSoundEnabled(next);
       return next;
     });
+  }, []);
+
+  const toggleMute = toggleSound;
+
+  const setSoundVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(1, volume));
+    setSoundVolumeState(clamped);
+    saveSoundVolume(clamped);
   }, []);
 
   const toggleShowEval = useCallback(() => {
@@ -718,23 +728,16 @@ export function GameProvider({
     startReview(false);
   }, [shouldAutoEloReview, startReview]);
 
-  // Trigger synthesized audio cue whenever a new move is committed.
-  useEffect(() => {
-    const count = snapshot.view.moveCount;
-    if (count > prevHistoryLenRef.current) {
-      const last = snapshot.view.lastMove;
-      if (snapshot.latestRevealEvent !== null) {
-        playChessSound('reveal', mutedRef.current);
-      } else if (last?.san.endsWith('+') === true || last?.san.endsWith('#') === true) {
-        playChessSound('check', mutedRef.current);
-      } else if (last?.move.capturedPieceId !== undefined) {
-        playChessSound('capture', mutedRef.current);
-      } else {
-        playChessSound('move', mutedRef.current);
-      }
-    }
-    prevHistoryLenRef.current = count;
-  }, [snapshot.latestRevealEvent, snapshot.view.lastMove, snapshot.view.moveCount]);
+  // Trigger procedural Web Audio cues strictly from PlayerView diffs.
+  useBoardSounds({
+    moveCount: snapshot.view.moveCount,
+    lastMove: snapshot.view.lastMove,
+    latestRevealEvent: snapshot.latestRevealEvent,
+    status: snapshot.view.status,
+    timeoutWinner: snapshot.timeoutWinner,
+    enabled: soundEnabled,
+    volume: soundVolume,
+  });
 
   const value = useMemo(
     () => ({
@@ -744,6 +747,10 @@ export function GameProvider({
       cancelReview,
       muted,
       toggleMute,
+      soundEnabled,
+      toggleSound,
+      soundVolume,
+      setSoundVolume,
       showEval,
       toggleShowEval,
       liveEvalAvailability,
@@ -759,6 +766,10 @@ export function GameProvider({
       cancelReview,
       muted,
       toggleMute,
+      soundEnabled,
+      toggleSound,
+      soundVolume,
+      setSoundVolume,
       showEval,
       toggleShowEval,
       liveEvalAvailability,

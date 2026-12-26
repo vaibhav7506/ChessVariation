@@ -1,7 +1,17 @@
 import { useGame } from '../game/GameContext.js';
 
 export function GameControls() {
-  const { snapshot, dispatch, showEval, toggleShowEval, liveEvalAvailability } = useGame();
+  const {
+    snapshot,
+    dispatch,
+    showEval,
+    toggleShowEval,
+    liveEvalAvailability,
+    soundEnabled,
+    toggleSound,
+    soundVolume,
+    setSoundVolume,
+  } = useGame();
   const {
     mode,
     setupPhase,
@@ -126,6 +136,46 @@ export function GameControls() {
             <span>Resign</span>
           </button>
         )}
+      </div>
+
+      <div className="sound-control-row" role="group" aria-label="Audio controls">
+        <button
+          type="button"
+          className="btn btn-sm sound-toggle-btn"
+          aria-pressed={!soundEnabled}
+          aria-label={soundEnabled ? 'Mute sound effects' : 'Unmute sound effects'}
+          onClick={toggleSound}
+        >
+          {soundEnabled ? (
+            <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2.5 6h2.8L8.5 3.2v9.6L5.3 10H2.5z" strokeLinejoin="round" />
+              <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg className="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2.5 6h2.8L8.5 3.2v9.6L5.3 10H2.5z" strokeLinejoin="round" />
+              <path d="M11 6l4 4M15 6l-4 4" strokeLinecap="round" />
+            </svg>
+          )}
+          <span>{soundEnabled ? 'SFX on' : 'SFX muted'}</span>
+        </button>
+        <label htmlFor="sfx-volume" className="sr-only">
+          Sound volume
+        </label>
+        <input
+          id="sfx-volume"
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={soundVolume}
+          disabled={!soundEnabled}
+          className="sound-volume-slider"
+          aria-label="Sound volume"
+          onChange={(e) => {
+            setSoundVolume(Number(e.target.value));
+          }}
+        />
       </div>
 
       {isActive && !isFinished && (

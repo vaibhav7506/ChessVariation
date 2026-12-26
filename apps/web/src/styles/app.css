@@ -1141,29 +1141,84 @@ select {
   }
 }
 
+/* 2D Reveal mirrors the 3D 1900ms timeline:
+   Phase A (0–550ms) morph -> Phase B (550–1550ms) 1s gold hold -> Phase C (1550–1900ms) team settle */
+@keyframes hq-reveal-gold-hold {
+  0% {
+    transform: scale(0.84);
+    filter: brightness(1.35) sepia(1) saturate(4.2) hue-rotate(-8deg) drop-shadow(0 0 8px rgba(218, 168, 56, 0.85));
+  }
+  18% {
+    transform: scale(1.06) translateY(-4px);
+    filter: brightness(1.42) sepia(1) saturate(4.6) hue-rotate(-8deg) drop-shadow(0 0 12px rgba(232, 184, 68, 0.95));
+  }
+  29% {
+    transform: scale(1);
+    filter: brightness(1.26) sepia(1) saturate(4.2) hue-rotate(-8deg) drop-shadow(0 0 8px rgba(218, 168, 56, 0.85));
+  }
+  81.6% {
+    transform: scale(1);
+    filter: brightness(1.24) sepia(1) saturate(4.0) hue-rotate(-8deg) drop-shadow(0 0 7px rgba(218, 168, 56, 0.78));
+  }
+  100% {
+    transform: scale(1);
+    filter: var(--hq-piece-shadow);
+  }
+}
+
+@keyframes hq-reveal-gold-reduced {
+  0%,
+  80% {
+    filter: brightness(1.22) sepia(1) saturate(3.8) hue-rotate(-8deg);
+  }
+  100% {
+    filter: var(--hq-piece-shadow);
+  }
+}
+
 @keyframes hq-reveal-ring {
   0% {
-    opacity: 0.95;
-    transform: scale(0.55);
+    opacity: 0.92;
+    transform: scale(0.65);
+  }
+  28% {
+    opacity: 0.85;
+    transform: scale(1.12);
+  }
+  81.6% {
+    opacity: 0.75;
+    transform: scale(1.18);
   }
   100% {
     opacity: 0;
-    transform: scale(1.32);
+    transform: scale(1.36);
   }
 }
 
 .piece-slot--reveal {
-  animation: hq-reveal-pop 420ms var(--hq-ease-piece) both;
+  animation: hq-reveal-gold-hold 1900ms ease-in-out both;
 }
 
 .reveal-ring {
   position: absolute;
   inset: 5%;
   border-radius: 50%;
-  border: 3px solid var(--hq-accent);
+  border: 3px solid var(--hq-brass, #cfa242);
   pointer-events: none;
   z-index: 2;
-  animation: hq-reveal-ring 560ms ease-out both;
+  animation: hq-reveal-ring 1900ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece-slot--reveal {
+    animation: hq-reveal-gold-reduced 1250ms ease-in-out both;
+  }
+
+  .reveal-ring {
+    animation: none;
+    border-color: var(--hq-brass, #cfa242);
+    opacity: 0.9;
+  }
 }
 
 .board-arrow-layer {
@@ -2912,6 +2967,29 @@ select {
 }
 
 .legend-dot--reveal { background: var(--hq-accent); }
+
+.sound-control-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hq-space-2);
+  padding-top: var(--hq-space-1);
+}
+
+.sound-toggle-btn {
+  flex-shrink: 0;
+}
+
+.sound-volume-slider {
+  flex: 1 1 auto;
+  min-width: 72px;
+  accent-color: var(--hq-accent);
+  cursor: pointer;
+}
+
+.sound-volume-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 .hq-curve-explainer {
   margin: 0;
