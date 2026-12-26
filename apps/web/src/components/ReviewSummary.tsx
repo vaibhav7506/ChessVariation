@@ -218,6 +218,48 @@ interface ReviewSummaryProps {
   readonly showBelief: boolean;
   readonly onSelectPlyAndStep: (ply: number) => void;
   readonly onStartReview: () => void;
+  readonly showGraph?: boolean;
+  readonly showNotes?: boolean;
+}
+
+export function ReviewSummaryNotes({
+  report,
+  cacheHit,
+}: {
+  readonly report: GameReviewReport;
+  readonly cacheHit: boolean;
+}) {
+  const hqCards = buildHqSecretCards(report);
+  return (
+    <div className="review-summary-notes">
+      {hqCards.length > 0 && (
+        <>
+          <section className="hq-notes" aria-label="Secret pawn choice">
+            <h3 className="panel-title">Secret Pawn Choice</h3>
+            {hqCards.map((card) => (
+              <p key={card.color} className="hq-note-line">
+                <strong>{card.color === 'w' ? 'White' : 'Black'}:</strong> {card.choiceLine}
+              </p>
+            ))}
+          </section>
+          <section className="hq-notes" aria-label="Reveal timing">
+            <h3 className="panel-title">Reveal Timing</h3>
+            {hqCards.map((card) => (
+              <p key={card.color} className="hq-note-line">
+                <strong>{card.color === 'w' ? 'White' : 'Black'}:</strong> {card.timingLine}
+              </p>
+            ))}
+          </section>
+        </>
+      )}
+
+      <p className="review-honesty-note">
+        Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval)
+        {cacheHit ? ' · loaded from cache.' : '.'}{' '}
+        Shallow search can miss deep tactics — treat tags as approximate hints.
+      </p>
+    </div>
+  );
 }
 
 export function ReviewSummary({
@@ -228,9 +270,9 @@ export function ReviewSummary({
   showBelief,
   onSelectPlyAndStep,
   onStartReview,
+  showGraph = true,
+  showNotes = true,
 }: ReviewSummaryProps) {
-  const hqCards = buildHqSecretCards(report);
-
   return (
     <div className="review-summary">
       <div className="accuracy-grid">
@@ -280,41 +322,6 @@ export function ReviewSummary({
         </tbody>
       </table>
 
-      <ReviewEvalGraph
-        moves={report.moves}
-        selectedPly={selectedPly}
-        showTruth={showTruth}
-        showBelief={showBelief}
-        onSelectPly={onSelectPlyAndStep}
-      />
-
-      {hqCards.length > 0 && (
-        <>
-          <section className="hq-notes" aria-label="Secret pawn choice">
-            <h3 className="panel-title">Secret Pawn Choice</h3>
-            {hqCards.map((card) => (
-              <p key={card.color} className="hq-note-line">
-                <strong>{card.color === 'w' ? 'White' : 'Black'}:</strong> {card.choiceLine}
-              </p>
-            ))}
-          </section>
-          <section className="hq-notes" aria-label="Reveal timing">
-            <h3 className="panel-title">Reveal Timing</h3>
-            {hqCards.map((card) => (
-              <p key={card.color} className="hq-note-line">
-                <strong>{card.color === 'w' ? 'White' : 'Black'}:</strong> {card.timingLine}
-              </p>
-            ))}
-          </section>
-        </>
-      )}
-
-      <p className="review-honesty-note">
-        Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval)
-        {cacheHit ? ' · loaded from cache.' : '.'}{' '}
-        Shallow search can miss deep tactics — treat tags as approximate hints.
-      </p>
-
       <button
         type="button"
         className="btn btn-primary review-start-btn"
@@ -322,6 +329,20 @@ export function ReviewSummary({
       >
         Start review
       </button>
+
+      {showGraph && (
+        <ReviewEvalGraph
+          moves={report.moves}
+          selectedPly={selectedPly}
+          showTruth={showTruth}
+          showBelief={showBelief}
+          onSelectPly={onSelectPlyAndStep}
+        />
+      )}
+
+      {showNotes && (
+        <ReviewSummaryNotes report={report} cacheHit={cacheHit} />
+      )}
     </div>
   );
 }

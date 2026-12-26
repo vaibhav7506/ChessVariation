@@ -17,7 +17,7 @@ import {
   shouldHandleReviewShortcut,
 } from '../game/reviewNav.js';
 import { ClassificationIcon } from './ClassificationIcon.js';
-import { ReviewEvalGraph, ReviewSummary } from './ReviewSummary.js';
+import { ReviewEvalGraph, ReviewSummary, ReviewSummaryNotes } from './ReviewSummary.js';
 
 type CurveFilter = 'both' | 'truth' | 'belief';
 type MobileTab = 'summary' | 'graph' | 'moves';
@@ -362,272 +362,8 @@ export function ReviewPanel({
 
       {review.status === 'done' && report !== null && (
         <>
-          <div className="segmented-toggle" role="tablist" aria-label="Review view">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'summary'}
-              className="segmented-btn"
-              onClick={() => {
-                switchTab('summary');
-              }}
-            >
-              Summary
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'graph'}
-              className="segmented-btn review-tab--graph"
-              onClick={() => {
-                switchTab('graph');
-              }}
-            >
-              Graph
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'moves'}
-              className="segmented-btn"
-              onClick={() => {
-                switchTab('moves');
-              }}
-            >
-              Moves
-            </button>
-          </div>
-
-          <div className="review-tab-body">
-            {isHQ && (
-              <>
-                <div className="segmented-toggle" role="group" aria-label="Truth and Belief evaluation view">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={curveFilter === 'both'}
-                    onClick={() => {
-                      stopAutoplay();
-                      setCurveFilter('both');
-                    }}
-                  >
-                    Both
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={curveFilter === 'belief'}
-                    onClick={() => {
-                      stopAutoplay();
-                      setCurveFilter('belief');
-                    }}
-                  >
-                    Belief
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={curveFilter === 'truth'}
-                    onClick={() => {
-                      stopAutoplay();
-                      setCurveFilter('truth');
-                    }}
-                  >
-                    Truth
-                  </button>
-                </div>
-                <p className="hq-curve-explainer">
-                  <strong>Truth</strong> = evaluation with both secret pawns known.{' '}
-                  <strong>Belief</strong> = evaluation from what the player actually knew
-                  (the opponent&apos;s secret unknown).
-                </p>
-              </>
-            )}
-
-            {activeTab === 'graph' && (
-              <div className="review-graph-tab">
-                <ReviewEvalGraph
-                  moves={report.moves}
-                  selectedPly={review.selectedPly}
-                  showTruth={!isHQ || curveFilter !== 'belief'}
-                  showBelief={isHQ && curveFilter !== 'truth'}
-                  onSelectPly={(ply) => {
-                    jumpToPly(ply, true);
-                  }}
-                />
-                <p className="help-text">
-                  Tap any dot on the curve to jump to that move.
-                </p>
-              </div>
-            )}
-
-            {activeTab === 'summary' && (
-              <ReviewSummary
-                report={report}
-                cacheHit={review.cacheHit}
-                selectedPly={review.selectedPly}
-                showTruth={!isHQ || curveFilter !== 'belief'}
-                showBelief={isHQ && curveFilter !== 'truth'}
-                onSelectPlyAndStep={(ply) => {
-                  stopAutoplay();
-                  setGraphTabActive(false);
-                  dispatch({ type: 'select-review-ply', ply });
-                  dispatch({ type: 'set-review-view-mode', viewMode: 'steps' });
-                }}
-                onStartReview={() => {
-                  stopAutoplay();
-                  setGraphTabActive(false);
-                  if (review.selectedPly === null && report.moves.length > 0) {
-                    dispatch({ type: 'select-review-ply', ply: 1 });
-                  }
-                  dispatch({ type: 'set-review-view-mode', viewMode: 'steps' });
-                }}
-              />
-            )}
-
-            {activeTab === 'moves' && (
-              <div className="review-steps-content">
-                <div className="review-inline-graph">
-                  <ReviewEvalGraph
-                    moves={report.moves}
-                    selectedPly={review.selectedPly}
-                    showTruth={!isHQ || curveFilter !== 'belief'}
-                    showBelief={isHQ && curveFilter !== 'truth'}
-                    onSelectPly={(ply) => {
-                      jumpToPly(ply, true);
-                    }}
-                  />
-                </div>
-
-                <div className="review-moves-scroll">
-                  <ReviewMoveTable
-                    moves={report.moves}
-                    selectedPly={review.selectedPly}
-                    isHQ={isHQ}
-                    onSelectPly={(ply) => {
-                      jumpToPly(ply, true);
-                    }}
-                  />
-                </div>
-
-                <p className="review-honesty-note">
-                  Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval).
-                  Tags are approximate hints.
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="review-pinned-footer">
-            {sandbox !== null ? (
-              <div className="coach-card sandbox-card" data-testid="sandbox-card">
-                <div className="coach-card-top">
-                  <span className="coach-move-badge">
-                    <strong>Sandbox</strong>
-                    <span className="coach-class-tag">from ply {sandbox.originPly}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={resetSandbox}
-                  >
-                    Reset
-                  </button>
-                </div>
-                <p className="coach-line mono">
-                  {sandbox.movesSan.length > 0
-                    ? sandbox.movesSan.join(' ')
-                    : 'Play any legal move on the board to try a variation.'}
-                </p>
-                <p className="coach-premove-note">
-                  {sandbox.evalCpWhite !== null
-                    ? `Eval ${formatEval(sandbox.evalCpWhite)} (approx.${sandbox.evalDepth !== null ? `, d${sandbox.evalDepth}` : ''})`
-                    : sandbox.pending
-                      ? 'Evaluating…'
-                      : 'Ready'}
-                  {sandbox.bestReplySan !== null
-                    ? ` · Best: ${sandbox.bestReplySan}`
-                    : ''}
-                  {sandbox.rulesetId === 'hidden-queen'
-                    ? ' · both secrets known'
-                    : ''}
-                </p>
-                {sandbox.error !== null && (
-                  <p className="san-error">{sandbox.error}</p>
-                )}
-              </div>
-            ) : selectedMove !== null && (
-              <div
-                className={`coach-card coach-card--${selectedMove.classification}`}
-                data-testid="coach-card"
-                onTouchStart={handleTouchStart}
-                onTouchEnd={handleTouchEnd}
-              >
-                <div className="coach-card-top">
-                  <span className="coach-move-badge">
-                    <ClassificationIcon
-                      classification={selectedMove.classification}
-                      size={15}
-                    />
-                    <strong className="mono">
-                      {Math.ceil(selectedMove.ply / 2)}
-                      {selectedMove.color === 'w' ? '.' : '…'} {selectedMove.san}
-                    </strong>
-                    <span className="coach-class-tag">
-                      {CLASS_LABEL[selectedMove.classification]}
-                    </span>
-                  </span>
-                  <div className="coach-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm coach-best-btn"
-                      aria-pressed={review.showBestMove}
-                      disabled={!canShowBest}
-                      onClick={() => {
-                        stopAutoplay();
-                        dispatch({ type: 'toggle-review-best-move' });
-                      }}
-                    >
-                      {review.showBestMove ? 'After move' : 'Show best move'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={selectedMove.fenBefore === undefined}
-                      onClick={() => {
-                        stopAutoplay();
-                        startSandbox(selectedMove);
-                      }}
-                    >
-                      Try it
-                    </button>
-                    {onReplayReveal !== undefined && selectedMove.revealedOnThisMove && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => {
-                          stopAutoplay();
-                          onReplayReveal();
-                        }}
-                      >
-                        Replay reveal
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p className="coach-line">{buildCoachLine(selectedMove)}</p>
-                {review.showBestMove && canShowBest && (
-                  <p className="coach-premove-note">
-                    Position <strong>before</strong> {selectedMove.san}: played vs{' '}
-                    <strong className="legend-best">
-                      {selectedMove.bestMoveSan ?? selectedMove.bestMoveUci}
-                    </strong>
-                    .
-                  </p>
-                )}
-              </div>
-            )}
-
+          {/* 1. Primary playback & step controls pinned at the top */}
+          <div className="review-top-controls">
             <div className="review-nav-bar" role="group" aria-label="Review navigation">
               <button
                 type="button"
@@ -754,6 +490,256 @@ export function ReviewPanel({
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* 2. Evaluation graph directly below the playback controls */}
+            <div className="review-top-graph">
+              {isHQ && (
+                <div className="segmented-toggle" role="group" aria-label="Truth and Belief evaluation view">
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={curveFilter === 'both'}
+                    onClick={() => {
+                      stopAutoplay();
+                      setCurveFilter('both');
+                    }}
+                  >
+                    Both
+                  </button>
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={curveFilter === 'belief'}
+                    onClick={() => {
+                      stopAutoplay();
+                      setCurveFilter('belief');
+                    }}
+                  >
+                    Belief
+                  </button>
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={curveFilter === 'truth'}
+                    onClick={() => {
+                      stopAutoplay();
+                      setCurveFilter('truth');
+                    }}
+                  >
+                    Truth
+                  </button>
+                </div>
+              )}
+              <ReviewEvalGraph
+                moves={report.moves}
+                selectedPly={review.selectedPly}
+                showTruth={!isHQ || curveFilter !== 'belief'}
+                showBelief={isHQ && curveFilter !== 'truth'}
+                onSelectPly={(ply) => {
+                  jumpToPly(ply, true);
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="segmented-toggle" role="tablist" aria-label="Review view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'summary'}
+              className="segmented-btn"
+              onClick={() => {
+                switchTab('summary');
+              }}
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'moves'}
+              className="segmented-btn"
+              onClick={() => {
+                switchTab('moves');
+              }}
+            >
+              Moves
+            </button>
+          </div>
+
+          {/* 3. Move list / summary numbers, with all written notes placed at the very bottom */}
+          <div className="review-tab-body">
+            {activeTab === 'summary' && (
+              <ReviewSummary
+                report={report}
+                cacheHit={review.cacheHit}
+                selectedPly={review.selectedPly}
+                showTruth={!isHQ || curveFilter !== 'belief'}
+                showBelief={isHQ && curveFilter !== 'truth'}
+                onSelectPlyAndStep={(ply) => {
+                  stopAutoplay();
+                  setGraphTabActive(false);
+                  dispatch({ type: 'select-review-ply', ply });
+                  dispatch({ type: 'set-review-view-mode', viewMode: 'steps' });
+                }}
+                onStartReview={() => {
+                  stopAutoplay();
+                  setGraphTabActive(false);
+                  if (review.selectedPly === null && report.moves.length > 0) {
+                    dispatch({ type: 'select-review-ply', ply: 1 });
+                  }
+                  dispatch({ type: 'set-review-view-mode', viewMode: 'steps' });
+                }}
+                showGraph={false}
+                showNotes={false}
+              />
+            )}
+
+            {activeTab === 'moves' && (
+              <div className="review-steps-content">
+                <div className="review-moves-scroll">
+                  <ReviewMoveTable
+                    moves={report.moves}
+                    selectedPly={review.selectedPly}
+                    isHQ={isHQ}
+                    onSelectPly={(ply) => {
+                      jumpToPly(ply, true);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 4. All written explanations, coach notes & disclaimers at the very bottom */}
+            <div className="review-written-footer">
+              {sandbox !== null ? (
+                <div className="coach-card sandbox-card" data-testid="sandbox-card">
+                  <div className="coach-card-top">
+                    <span className="coach-move-badge">
+                      <strong>Sandbox</strong>
+                      <span className="coach-class-tag">from ply {sandbox.originPly}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={resetSandbox}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <p className="coach-line mono">
+                    {sandbox.movesSan.length > 0
+                      ? sandbox.movesSan.join(' ')
+                      : 'Play any legal move on the board to try a variation.'}
+                  </p>
+                  <p className="coach-premove-note">
+                    {sandbox.evalCpWhite !== null
+                      ? `Eval ${formatEval(sandbox.evalCpWhite)} (approx.${sandbox.evalDepth !== null ? `, d${sandbox.evalDepth}` : ''})`
+                      : sandbox.pending
+                        ? 'Evaluating…'
+                        : 'Ready'}
+                    {sandbox.bestReplySan !== null
+                      ? ` · Best: ${sandbox.bestReplySan}`
+                      : ''}
+                    {sandbox.rulesetId === 'hidden-queen'
+                      ? ' · both secrets known'
+                      : ''}
+                  </p>
+                  {sandbox.error !== null && (
+                    <p className="san-error">{sandbox.error}</p>
+                  )}
+                </div>
+              ) : selectedMove !== null && (
+                <div
+                  className={`coach-card coach-card--${selectedMove.classification}`}
+                  data-testid="coach-card"
+                  onTouchStart={handleTouchStart}
+                  onTouchEnd={handleTouchEnd}
+                >
+                  <div className="coach-card-top">
+                    <span className="coach-move-badge">
+                      <ClassificationIcon
+                        classification={selectedMove.classification}
+                        size={15}
+                      />
+                      <strong className="mono">
+                        {Math.ceil(selectedMove.ply / 2)}
+                        {selectedMove.color === 'w' ? '.' : '…'} {selectedMove.san}
+                      </strong>
+                      <span className="coach-class-tag">
+                        {CLASS_LABEL[selectedMove.classification]}
+                      </span>
+                    </span>
+                    <div className="coach-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm coach-best-btn"
+                        aria-pressed={review.showBestMove}
+                        disabled={!canShowBest}
+                        onClick={() => {
+                          stopAutoplay();
+                          dispatch({ type: 'toggle-review-best-move' });
+                        }}
+                      >
+                        {review.showBestMove ? 'After move' : 'Show best move'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={selectedMove.fenBefore === undefined}
+                        onClick={() => {
+                          stopAutoplay();
+                          startSandbox(selectedMove);
+                        }}
+                      >
+                        Try it
+                      </button>
+                      {onReplayReveal !== undefined && selectedMove.revealedOnThisMove && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            stopAutoplay();
+                            onReplayReveal();
+                          }}
+                        >
+                          Replay reveal
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="coach-line">{buildCoachLine(selectedMove)}</p>
+                  {review.showBestMove && canShowBest && (
+                    <p className="coach-premove-note">
+                      Position <strong>before</strong> {selectedMove.san}: played vs{' '}
+                      <strong className="legend-best">
+                        {selectedMove.bestMoveSan ?? selectedMove.bestMoveUci}
+                      </strong>
+                      .
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'summary' && (
+                <ReviewSummaryNotes report={report} cacheHit={review.cacheHit} />
+              )}
+
+              {isHQ && (
+                <p className="hq-curve-explainer">
+                  <strong>Truth</strong> = evaluation with both secret pawns known.{' '}
+                  <strong>Belief</strong> = evaluation from what the player actually knew
+                  (the opponent&apos;s secret unknown).
+                </p>
+              )}
+
+              {activeTab === 'moves' && (
+                <p className="review-honesty-note">
+                  Analyzed at <strong>depth {report.searchDepth}</strong> (tapered MG/EG eval).
+                  Tags are approximate hints.
+                </p>
+              )}
             </div>
           </div>
         </>

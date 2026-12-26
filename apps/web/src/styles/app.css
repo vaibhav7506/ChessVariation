@@ -2000,6 +2000,32 @@ select {
   gap: var(--hq-space-3);
 }
 
+.review-top-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.review-top-graph {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.review-written-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hq-space-3);
+  padding-top: var(--hq-space-2);
+  border-top: 1px solid var(--hq-border);
+}
+
+.review-summary-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hq-space-3);
+}
+
 .review-pinned-footer {
   display: flex;
   flex-direction: column;
@@ -2829,6 +2855,19 @@ select {
   .app-shell--review .review-moves-scroll {
     max-height: none;
     overflow: visible;
+  }
+
+  .app-shell--review .review-top-controls {
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  .app-shell--review .review-top-graph .eval-graph {
+    max-height: 76px;
+  }
+
+  .app-shell--review .review-top-graph .eval-legend {
+    font-size: 10px;
   }
 
   .app-shell--review .review-pinned-footer {
