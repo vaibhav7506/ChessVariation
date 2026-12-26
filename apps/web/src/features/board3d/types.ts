@@ -1,4 +1,5 @@
 import type {
+  BoardDims,
   Color,
   HiddenQueenPublicVariantState,
   HiddenQueenViewerSecret,
@@ -68,6 +69,7 @@ export interface RevealTrigger {
 }
 
 export interface Board3DSceneState {
+  readonly dims?: BoardDims;
   readonly board: AnySafePlayerView['board'];
   readonly flipped: boolean;
   readonly themeId: Board3DThemeId;

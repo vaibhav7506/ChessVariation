@@ -414,7 +414,7 @@ function AppContent() {
           <label htmlFor="view-mode-select" className="sr-only">
             Board view
           </label>
-          {customState === null && (
+          {(customState === null || customState.phase === 'play') && (
             <>
               <select
                 id="view-mode-select"
@@ -559,8 +559,13 @@ function AppContent() {
         ) : (
           <CustomGameView
             setup={customState.setup}
-            opponent={customState.opponent ?? { type: 'human', humanColor: 'w', botDepth: 1 }}
+            opponent={customState.opponent ?? { type: 'human', humanColor: 'w', botDepth: 4, botDifficulty: 'medium', botTimeLimitMs: 1100 }}
             clockConfig={customState.clockConfig}
+            viewMode={viewMode}
+            board3DTheme={board3DTheme}
+            onFallbackTo2D={() => {
+              setViewMode('2d');
+            }}
             onEditSetup={(setup) => {
               setCustomState({
                 phase: 'editor',

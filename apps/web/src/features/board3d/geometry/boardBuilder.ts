@@ -1,4 +1,12 @@
-import { fileOf, rankOf } from '@hidden-queen/engine';
+import {
+  DEFAULT_BOARD_DIMS,
+  fileOfDims,
+  rankOfDims,
+  squareCountOf,
+  VAR_FILES,
+  VAR_RANKS,
+  type BoardDims,
+} from '@hidden-queen/engine';
 import * as THREE from 'three';
 import type { MaterialLibrary } from '../materials/materialLibrary.js';
 import { createCoordinateRailTexture } from '../materials/proceduralTextures.js';
@@ -7,17 +15,21 @@ import type { Board3DHighlightState } from '../types.js';
 export const TILE_SIZE = 1.0;
 export const BOARD_HALF = 4 * TILE_SIZE;
 
-/** Converts square index (0=a1..63=h8) to world XZ center on the 3D board. */
-export function squareToWorldXZ(square: number): { x: number; z: number } {
-  const file = fileOf(square);
-  const rank = rankOf(square);
+/** Converts square index to world XZ center on any `width x height` 3D board. */
+export function squareToWorldXZ(
+  square: number,
+  dims: BoardDims = DEFAULT_BOARD_DIMS,
+): { x: number; z: number } {
+  const file = fileOfDims(square, dims);
+  const rank = rankOfDims(square, dims);
   return {
-    x: -3.5 + file,
-    z: 3.5 - rank,
+    x: -(dims.width - 1) / 2 + file,
+    z: (dims.height - 1) / 2 - rank,
   };
 }
 
 export interface Board3DAssembly {
+  readonly dims: BoardDims;
   readonly root: THREE.Group;
   readonly tileMeshes: THREE.Mesh[];
   readonly updateHighlights: (highlights: Board3DHighlightState, timeSec: number) => void;
@@ -25,14 +37,24 @@ export interface Board3DAssembly {
   dispose(): void;
 }
 
-export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
+export function buildBoard3D(
+  mats: MaterialLibrary,
+  dims: BoardDims = DEFAULT_BOARD_DIMS,
+): Board3DAssembly {
+  const { width, height } = dims;
+  const maxDim = Math.max(width, height);
+  const sqCount = squareCountOf(dims);
+  const fileLabels = VAR_FILES.slice(0, width);
+  const rankLabels = VAR_RANKS.slice(0, height).reverse();
+
   const root = new THREE.Group();
   const geosToDispose: THREE.BufferGeometry[] = [];
   const matsToDispose: THREE.Material[] = [];
   const texToDispose: THREE.Texture[] = [];
 
   // Subtle dark table surface beneath the board
-  const tableGeo = new THREE.PlaneGeometry(34, 34);
+  const tableSize = Math.max(34, maxDim * 4.5);
+  const tableGeo = new THREE.PlaneGeometry(tableSize, tableSize);
   tableGeo.rotateX(-Math.PI / 2);
   geosToDispose.push(tableGeo);
   const tableMesh = new THREE.Mesh(tableGeo, mats.table);
@@ -41,14 +63,14 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   root.add(tableMesh);
 
   // Recessed grout bed sitting just below raised tiles
-  const groutGeo = new THREE.BoxGeometry(8.18, 0.42, 8.18);
+  const groutGeo = new THREE.BoxGeometry(width + 0.18, 0.42, height + 0.18);
   geosToDispose.push(groutGeo);
   const groutMesh = new THREE.Mesh(groutGeo, mats.grout);
   groutMesh.position.y = -0.26;
   groutMesh.receiveShadow = true;
   root.add(groutMesh);
 
-  // Individual raised beveled tiles (64 squares with subtle 0.028 grout seams)
+  // Individual raised beveled tiles (width x height with crisp 0.028 grout seams)
   const tileShape = new THREE.Shape();
   const s = 0.474;
   const r = 0.022;
@@ -74,12 +96,12 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   geosToDispose.push(tileGeo);
 
   const tileMeshes: THREE.Mesh[] = [];
-  for (let sq = 0; sq < 64; sq++) {
-    const file = fileOf(sq);
-    const rank = rankOf(sq);
+  for (let sq = 0; sq < sqCount; sq++) {
+    const file = fileOfDims(sq, dims);
+    const rank = rankOfDims(sq, dims);
     const isLight = (file + rank) % 2 === 1;
     const mesh = new THREE.Mesh(tileGeo, isLight ? mats.lightTile : mats.darkTile);
-    const { x, z } = squareToWorldXZ(sq);
+    const { x, z } = squareToWorldXZ(sq, dims);
     mesh.position.set(x, -0.012, z);
     mesh.receiveShadow = true;
     mesh.userData['square'] = sq;
@@ -89,11 +111,12 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   }
 
   // Deep beveled outer mahogany/walnut frame (4 rails + stepped skirt)
-  const frameOuter = 9.42;
-  const railW = (frameOuter - 8.1) / 2; // 0.66
-  const railGeoX = new THREE.BoxGeometry(frameOuter, 0.44, railW);
-  const railGeoZ = new THREE.BoxGeometry(railW, 0.44, 8.1);
-  const skirtGeo = new THREE.BoxGeometry(frameOuter + 0.36, 0.16, frameOuter + 0.36);
+  const railW = 0.66;
+  const frameOuterX = width + 0.1 + railW * 2;
+  const frameOuterZ = height + 0.1 + railW * 2;
+  const railGeoX = new THREE.BoxGeometry(frameOuterX, 0.44, railW);
+  const railGeoZ = new THREE.BoxGeometry(railW, 0.44, height + 0.1);
+  const skirtGeo = new THREE.BoxGeometry(frameOuterX + 0.36, 0.16, frameOuterZ + 0.36);
   geosToDispose.push(railGeoX, railGeoZ, skirtGeo);
 
   const frameMeshes: THREE.Mesh[] = [];
@@ -106,16 +129,18 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
     frameMeshes.push(m);
     return m;
   };
-  mkFrame(railGeoX, 0, -0.19, 4.05 + railW / 2);
-  mkFrame(railGeoX, 0, -0.19, -(4.05 + railW / 2));
-  mkFrame(railGeoZ, 4.05 + railW / 2, -0.19, 0);
-  mkFrame(railGeoZ, -(4.05 + railW / 2), -0.19, 0);
+  const offsetX = width / 2 + 0.05 + railW / 2;
+  const offsetZ = height / 2 + 0.05 + railW / 2;
+  mkFrame(railGeoX, 0, -0.19, offsetZ);
+  mkFrame(railGeoX, 0, -0.19, -offsetZ);
+  mkFrame(railGeoZ, offsetX, -0.19, 0);
+  mkFrame(railGeoZ, -offsetX, -0.19, 0);
   mkFrame(skirtGeo, 0, -0.44, 0);
 
   // Inner brass inlay strip separating tiles from frame
   const trimH = 0.032;
-  const trimXGeo = new THREE.BoxGeometry(8.22, trimH, 0.045);
-  const trimZGeo = new THREE.BoxGeometry(0.045, trimH, 8.16);
+  const trimXGeo = new THREE.BoxGeometry(width + 0.22, trimH, 0.045);
+  const trimZGeo = new THREE.BoxGeometry(0.045, trimH, height + 0.16);
   geosToDispose.push(trimXGeo, trimZGeo);
   const brassMeshes: THREE.Mesh[] = [];
   const mkBrass = (geo: THREE.BufferGeometry, x: number, y: number, z: number) => {
@@ -127,36 +152,31 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
     brassMeshes.push(m);
     return m;
   };
-  mkBrass(trimXGeo, 0, 0.02, 4.085);
-  mkBrass(trimXGeo, 0, 0.02, -4.085);
-  mkBrass(trimZGeo, 4.085, 0.02, 0);
-  mkBrass(trimZGeo, -4.085, 0.02, 0);
+  mkBrass(trimXGeo, 0, 0.02, height / 2 + 0.085);
+  mkBrass(trimXGeo, 0, 0.02, -(height / 2 + 0.085));
+  mkBrass(trimZGeo, width / 2 + 0.085, 0.02, 0);
+  mkBrass(trimZGeo, -(width / 2 + 0.085), 0.02, 0);
 
   // Burnished brass corner brackets
   const cornerGeo = new THREE.BoxGeometry(0.56, 0.46, 0.56);
   geosToDispose.push(cornerGeo);
+  const cX = width / 2 + 0.5;
+  const cZ = height / 2 + 0.5;
   for (const sx of [-1, 1] as const) {
     for (const sz of [-1, 1] as const) {
-      const m = mkBrass(cornerGeo, sx * 4.5, -0.18, sz * 4.5);
+      const m = mkBrass(cornerGeo, sx * cX, -0.18, sz * cZ);
       m.castShadow = true;
     }
   }
 
-  // Engraved rank/file coordinate rails (`a–h`, `1–8`)
-  const filesTex = createCoordinateRailTexture(
-    ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
-    mats.coordBg,
-    mats.coordInk,
-  );
-  const ranksTex = createCoordinateRailTexture(
-    ['8', '7', '6', '5', '4', '3', '2', '1'],
-    mats.coordBg,
-    mats.coordInk,
-  );
+  // Engraved rank/file coordinate rails (`a–l`, `1–12`)
+  const filesTex = createCoordinateRailTexture([...fileLabels], mats.coordBg, mats.coordInk);
+  const ranksTex = createCoordinateRailTexture([...rankLabels], mats.coordBg, mats.coordInk);
   texToDispose.push(filesTex, ranksTex);
 
-  const railLabelGeo = new THREE.PlaneGeometry(8.0, 0.46);
-  geosToDispose.push(railLabelGeo);
+  const fileRailGeo = new THREE.PlaneGeometry(width, 0.46);
+  const rankRailGeo = new THREE.PlaneGeometry(height, 0.46);
+  geosToDispose.push(fileRailGeo, rankRailGeo);
   const filesRailMat = new THREE.MeshStandardMaterial({
     map: filesTex,
     roughness: 0.48,
@@ -169,26 +189,26 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   });
   matsToDispose.push(filesRailMat, ranksRailMat);
 
-  const southRail = new THREE.Mesh(railLabelGeo, filesRailMat);
+  const southRail = new THREE.Mesh(fileRailGeo, filesRailMat);
   southRail.rotation.x = -Math.PI / 2;
-  southRail.position.set(0, 0.036, 4.38);
+  southRail.position.set(0, 0.036, height / 2 + 0.38);
   root.add(southRail);
 
-  const northRail = new THREE.Mesh(railLabelGeo, filesRailMat);
+  const northRail = new THREE.Mesh(fileRailGeo, filesRailMat);
   northRail.rotation.x = -Math.PI / 2;
-  northRail.position.set(0, 0.036, -4.38);
+  northRail.position.set(0, 0.036, -(height / 2 + 0.38));
   root.add(northRail);
 
-  const westRail = new THREE.Mesh(railLabelGeo, ranksRailMat);
+  const westRail = new THREE.Mesh(rankRailGeo, ranksRailMat);
   westRail.rotation.x = -Math.PI / 2;
   westRail.rotation.z = -Math.PI / 2;
-  westRail.position.set(-4.38, 0.036, 0);
+  westRail.position.set(-(width / 2 + 0.38), 0.036, 0);
   root.add(westRail);
 
-  const eastRail = new THREE.Mesh(railLabelGeo, ranksRailMat);
+  const eastRail = new THREE.Mesh(rankRailGeo, ranksRailMat);
   eastRail.rotation.x = -Math.PI / 2;
   eastRail.rotation.z = -Math.PI / 2;
-  eastRail.position.set(4.38, 0.036, 0);
+  eastRail.position.set(width / 2 + 0.38, 0.036, 0);
   root.add(eastRail);
 
   // ---------- Square Highlight Overlays ----------
@@ -200,10 +220,7 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   dotGeo.rotateX(-Math.PI / 2);
   const checkRingGeo = new THREE.RingGeometry(0.35, 0.47, 36);
   checkRingGeo.rotateX(-Math.PI / 2);
-  const frameBorderGeo = new THREE.RingGeometry(0.41, 0.475, 4);
-  frameBorderGeo.rotateX(-Math.PI / 2);
-  frameBorderGeo.rotateY(Math.PI / 4);
-  geosToDispose.push(hlPlaneGeo, ringGeo, dotGeo, checkRingGeo, frameBorderGeo);
+  geosToDispose.push(hlPlaneGeo, ringGeo, dotGeo, checkRingGeo);
 
   const matLastMove = new THREE.MeshBasicMaterial({
     color: 0xe6b655,
@@ -268,6 +285,7 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   overlayGroup.position.y = 0.012;
   root.add(overlayGroup);
 
+  const poolSize = Math.max(40, sqCount);
   const pooledLastMove: THREE.Mesh[] = [
     new THREE.Mesh(hlPlaneGeo, matLastMove),
     new THREE.Mesh(hlPlaneGeo, matLastMove),
@@ -279,9 +297,9 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   const pooledSelected = new THREE.Mesh(hlPlaneGeo, matSelected);
   const pooledCheck = new THREE.Mesh(checkRingGeo, matCheck);
   const pooledPeek = new THREE.Mesh(ringGeo, matPeek);
-  const pooledDots: THREE.Mesh[] = Array.from({ length: 32 }, () => new THREE.Mesh(dotGeo, matLegalDot));
-  const pooledRings: THREE.Mesh[] = Array.from({ length: 16 }, () => new THREE.Mesh(ringGeo, matLegalRing));
-  const pooledPickable: THREE.Mesh[] = Array.from({ length: 8 }, () => new THREE.Mesh(hlPlaneGeo, matSelectable));
+  const pooledDots: THREE.Mesh[] = Array.from({ length: poolSize }, () => new THREE.Mesh(dotGeo, matLegalDot));
+  const pooledRings: THREE.Mesh[] = Array.from({ length: Math.max(24, Math.ceil(sqCount / 2)) }, () => new THREE.Mesh(ringGeo, matLegalRing));
+  const pooledPickable: THREE.Mesh[] = Array.from({ length: Math.max(12, width) }, () => new THREE.Mesh(hlPlaneGeo, matSelectable));
   const pooledPostSecrets: THREE.Mesh[] = [
     new THREE.Mesh(ringGeo, matPeek),
     new THREE.Mesh(ringGeo, matPeek),
@@ -303,11 +321,11 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   }
 
   const placeOn = (mesh: THREE.Mesh, sq: number | null, y = 0) => {
-    if (sq === null || sq < 0 || sq > 63) {
+    if (sq === null || sq < 0 || sq >= sqCount) {
       mesh.visible = false;
       return;
     }
-    const { x, z } = squareToWorldXZ(sq);
+    const { x, z } = squareToWorldXZ(sq, dims);
     mesh.position.set(x, y, z);
     mesh.visible = true;
   };
@@ -384,17 +402,8 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
     for (const b of brassMeshes) {
       b.material = nextMats.brass;
     }
-    const nextFiles = createCoordinateRailTexture(
-      ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
-      nextMats.coordBg,
-      nextMats.coordInk,
-    );
-    // Keep unused variable referenced cleanly (brassColor used inside brass mat)
-    const nextRanks = createCoordinateRailTexture(
-      ['8', '7', '6', '5', '4', '3', '2', '1'],
-      nextMats.coordBg,
-      nextMats.coordInk,
-    );
+    const nextFiles = createCoordinateRailTexture([...fileLabels], nextMats.coordBg, nextMats.coordInk);
+    const nextRanks = createCoordinateRailTexture([...rankLabels], nextMats.coordBg, nextMats.coordInk);
     filesRailMat.map?.dispose();
     ranksRailMat.map?.dispose();
     filesRailMat.map = nextFiles;
@@ -405,6 +414,7 @@ export function buildBoard3D(mats: MaterialLibrary): Board3DAssembly {
   }
 
   return {
+    dims,
     root,
     tileMeshes,
     updateHighlights,

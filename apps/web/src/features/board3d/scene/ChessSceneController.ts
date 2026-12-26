@@ -1,5 +1,16 @@
-import type { Color, Piece, PieceId, RevealEvent, Square } from '@hidden-queen/engine';
-import { algebraicToSquare, fileOf, rankOf } from '@hidden-queen/engine';
+import {
+  algebraicToSquare,
+  DEFAULT_BOARD_DIMS,
+  fileOf,
+  rankOf,
+  squareCountOf,
+  type BoardDims,
+  type Color,
+  type Piece,
+  type PieceId,
+  type RevealEvent,
+  type Square,
+} from '@hidden-queen/engine';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -95,7 +106,8 @@ export class ChessSceneController {
   private readonly tex: ProceduralTexturePack;
   private mats: MaterialLibrary;
   private readonly pieceGeos: PieceGeometryCache;
-  private readonly boardAssembly: Board3DAssembly;
+  private boardAssembly: Board3DAssembly;
+  private currentDims: BoardDims = DEFAULT_BOARD_DIMS;
   private readonly pieceLayer = new THREE.Group();
   private readonly piecesById = new Map<PieceId, LivePieceEntry>();
 
@@ -382,25 +394,40 @@ export class ChessSceneController {
 
     this.switchTheme(state.themeId);
 
+    const nextDims = state.dims ?? DEFAULT_BOARD_DIMS;
+    if (nextDims.width !== this.currentDims.width || nextDims.height !== this.currentDims.height) {
+      this.scene.remove(this.boardAssembly.root);
+      this.boardAssembly.dispose();
+      this.currentDims = nextDims;
+      this.boardAssembly = buildBoard3D(this.mats, nextDims);
+      this.scene.add(this.boardAssembly.root);
+      for (const entry of this.piecesById.values()) {
+        this.pieceLayer.remove(entry.group);
+      }
+      this.piecesById.clear();
+    }
+
+    const scale = Math.max(nextDims.width, nextDims.height) / 8;
     const targetAz = state.flipped ? Math.PI : 0;
     const targetPitch =
       state.cameraMode === 'top-down'
         ? THREE.MathUtils.degToRad(84)
         : THREE.MathUtils.degToRad(58);
-    const targetRadius = state.cameraMode === 'top-down' ? 19.6 : 20.0;
+    const targetRadius = (state.cameraMode === 'top-down' ? 19.6 : 20.0) * scale;
     this.kickCameraTransition(targetAz, targetPitch, targetRadius, state.reducedMotion);
 
     const nowMs = performance.now();
     const seenIds = new Set<PieceId>();
+    const sqCount = squareCountOf(nextDims);
 
-    for (let sq = 0; sq < 64; sq++) {
+    for (let sq = 0; sq < sqCount; sq++) {
       const p = state.board[sq];
       if (p === null || p === undefined) continue;
       seenIds.add(p.id);
       const isRevQueen =
         p.role === 'q' && state.highlights.revealedQueenIds.has(p.id);
       const existing = this.piecesById.get(p.id);
-      const targetPos = squareToWorldXZ(sq);
+      const targetPos = squareToWorldXZ(sq, nextDims);
 
       if (existing === undefined) {
         const group = buildPieceGroup(p.role, p.color, this.pieceGeos, this.mats, isRevQueen);
@@ -433,7 +460,7 @@ export class ChessSceneController {
             existing.square,
             sq,
           );
-          const fromPos = squareToWorldXZ(existing.square);
+          const fromPos = squareToWorldXZ(existing.square, nextDims);
           existing.square = sq;
           if (skipSlide) {
             this.pendingDragDrop = null;
@@ -464,7 +491,7 @@ export class ChessSceneController {
       this.pendingDragDrop = null;
       const pendingEntry = this.piecesById.get(pending.pieceId);
       if (pendingEntry !== undefined) {
-        const home = squareToWorldXZ(pendingEntry.square);
+        const home = squareToWorldXZ(pendingEntry.square, nextDims);
         pendingEntry.slide = null;
         pendingEntry.group.position.set(home.x, 0, home.z);
         pendingEntry.group.rotation.x = 0;
@@ -533,12 +560,13 @@ export class ChessSceneController {
     if (!this.raycaster.ray.intersectPlane(this.boardPlane, hit)) {
       return { square: null, planePoint: null };
     }
-    const file = Math.floor(hit.x + 4);
-    const rank = Math.floor(4 - hit.z);
-    if (file < 0 || file > 7 || rank < 0 || rank > 7) {
+    const { width, height } = this.currentDims;
+    const file = Math.floor(hit.x + width / 2);
+    const rank = Math.floor(height / 2 - hit.z);
+    if (file < 0 || file >= width || rank < 0 || rank >= height) {
       return { square: null, planePoint: hit };
     }
-    return { square: rank * 8 + file, planePoint: hit };
+    return { square: rank * width + file, planePoint: hit };
   }
 
   private handlePointerDown = (event: PointerEvent) => {
@@ -570,10 +598,12 @@ export class ChessSceneController {
       const { planePoint } = this.getSquareFromPointer(event);
       if (entry !== undefined && planePoint !== null) {
         entry.slide = null;
+        const limX = this.currentDims.width / 2 + 0.1;
+        const limZ = this.currentDims.height / 2 + 0.1;
         entry.group.position.set(
-          THREE.MathUtils.clamp(planePoint.x, -4.1, 4.1),
+          THREE.MathUtils.clamp(planePoint.x, -limX, limX),
           0.34,
-          THREE.MathUtils.clamp(planePoint.z, -4.1, 4.1),
+          THREE.MathUtils.clamp(planePoint.z, -limZ, limZ),
         );
         entry.group.rotation.x = 0.08;
         this.ensureLoop();
@@ -591,7 +621,7 @@ export class ChessSceneController {
       // Place the piece directly on the drop square (no snap-back + re-slide).
       // syncState() or tick() restores `home` if the move is illegal/rejected.
       if (entry !== undefined) {
-        const dropPos = squareToWorldXZ(square);
+        const dropPos = squareToWorldXZ(square, this.currentDims);
         entry.slide = null;
         entry.group.position.set(dropPos.x, 0, dropPos.z);
         entry.group.rotation.x = 0;
@@ -605,7 +635,7 @@ export class ChessSceneController {
       this.callbacks.onDragMove(active.fromSq, square);
     } else {
       if (entry !== undefined) {
-        const home = squareToWorldXZ(entry.square);
+        const home = squareToWorldXZ(entry.square, this.currentDims);
         entry.group.position.set(home.x, 0, home.z);
         entry.group.rotation.x = 0;
       }
@@ -651,7 +681,7 @@ export class ChessSceneController {
         this.pendingDragDrop = null;
         const droppedEntry = this.piecesById.get(dropped.pieceId);
         if (droppedEntry !== undefined) {
-          const home = squareToWorldXZ(droppedEntry.square);
+          const home = squareToWorldXZ(droppedEntry.square, this.currentDims);
           droppedEntry.slide = null;
           droppedEntry.group.position.set(home.x, 0, home.z);
           droppedEntry.group.rotation.x = 0;
@@ -734,10 +764,10 @@ export class ChessSceneController {
     square: Square,
     yOffset = 0.08,
   ): { readonly x: number; readonly y: number } | null {
-    if (this.disposed || square < 0 || square > 63) {
+    if (this.disposed || square < 0 || square >= squareCountOf(this.currentDims)) {
       return null;
     }
-    const { x, z } = squareToWorldXZ(square);
+    const { x, z } = squareToWorldXZ(square, this.currentDims);
     const v = new THREE.Vector3(x, yOffset, z);
     v.project(this.camera);
     if (v.z < -1 || v.z > 1) {
