@@ -25,6 +25,7 @@ import {
   isPromotionPremove,
   isPseudoLegalPremove,
 } from '../../../game/premove.js';
+import { CLASS_BADGE_SYMBOL, CLASS_COLOR } from '../../../game/reviewMeta.js';
 import { ChessSceneController } from '../scene/ChessSceneController.js';
 import {
   assertPlayerViewFor3D,
@@ -102,6 +103,12 @@ export function Board3D({
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<ChessSceneController | null>(null);
   const squareRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const reviewSvgRef = useRef<SVGSVGElement>(null);
+  const playedLineRef = useRef<SVGLineElement>(null);
+  const bestLineRef = useRef<SVGLineElement>(null);
+  const badgeGroupRef = useRef<SVGGElement>(null);
+  const badgeCircleRef = useRef<SVGCircleElement>(null);
+  const badgeTextRef = useRef<SVGTextElement>(null);
   const reducedMotion = usePrefersReducedMotion();
 
   const [premovePick, setPremovePick] = useState<{
@@ -422,6 +429,100 @@ export function Board3D({
     };
   });
 
+  const showPreMoveBoard =
+    reviewMove !== null &&
+    review.showBestMove &&
+    reviewMove.fenBefore !== undefined;
+
+  const parseUciSquares = (
+    uci: string | null | undefined,
+  ): { readonly uci: string; readonly fromSq: Square; readonly toSq: Square } | null => {
+    if (uci === null || uci === undefined || uci.length < 4) return null;
+    try {
+      return {
+        uci,
+        fromSq: algebraicToSquare(uci.slice(0, 2)),
+        toSq: algebraicToSquare(uci.slice(2, 4)),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const reviewPlayed =
+    sandbox === null && reviewMove !== null ? parseUciSquares(reviewMove.uci) : null;
+  const reviewBest =
+    sandbox === null && showPreMoveBoard ? parseUciSquares(reviewMove.bestMoveUci) : null;
+  const showDifferentBest =
+    reviewBest !== null && reviewBest.uci !== reviewPlayed?.uci;
+
+  const syncReviewSvgRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    syncReviewSvgRef.current = () => {
+      const ctrl = controllerRef.current;
+      const svg = reviewSvgRef.current;
+      if (ctrl === null || svg === null) return;
+      const { width, height } = ctrl.getViewportSize();
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+      const strokeW = Math.max(4, Math.min(9, width * 0.013));
+      const playedEl = playedLineRef.current;
+      if (playedEl !== null && reviewPlayed !== null) {
+        const a = ctrl.projectSquareToPx(reviewPlayed.fromSq, 0.08);
+        const b = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.08);
+        if (a !== null && b !== null) {
+          playedEl.setAttribute('x1', a.x.toFixed(1));
+          playedEl.setAttribute('y1', a.y.toFixed(1));
+          playedEl.setAttribute('x2', b.x.toFixed(1));
+          playedEl.setAttribute('y2', b.y.toFixed(1));
+          playedEl.setAttribute('stroke-width', strokeW.toFixed(1));
+        }
+      }
+
+      const bestEl = bestLineRef.current;
+      if (bestEl !== null && showDifferentBest) {
+        const a = ctrl.projectSquareToPx(reviewBest.fromSq, 0.08);
+        const b = ctrl.projectSquareToPx(reviewBest.toSq, 0.08);
+        if (a !== null && b !== null) {
+          bestEl.setAttribute('x1', a.x.toFixed(1));
+          bestEl.setAttribute('y1', a.y.toFixed(1));
+          bestEl.setAttribute('x2', b.x.toFixed(1));
+          bestEl.setAttribute('y2', b.y.toFixed(1));
+          bestEl.setAttribute('stroke-width', strokeW.toFixed(1));
+        }
+      }
+
+      const badgeGroup = badgeGroupRef.current;
+      const badgeCircle = badgeCircleRef.current;
+      const badgeText = badgeTextRef.current;
+      if (
+        badgeGroup !== null &&
+        badgeCircle !== null &&
+        badgeText !== null &&
+        !showPreMoveBoard &&
+        reviewPlayed !== null &&
+        reviewMove !== null
+      ) {
+        const dest = ctrl.projectSquareToPx(reviewPlayed.toSq, 0.14);
+        if (dest !== null) {
+          const r = Math.max(10, Math.min(16, width * 0.025));
+          const offset = r * 1.15;
+          const cx = Math.min(width - r - 4, Math.max(r + 4, dest.x + offset));
+          const cy = Math.min(height - r - 4, Math.max(r + 4, dest.y - offset));
+          const sym = CLASS_BADGE_SYMBOL[reviewMove.classification];
+          badgeCircle.setAttribute('cx', cx.toFixed(1));
+          badgeCircle.setAttribute('cy', cy.toFixed(1));
+          badgeCircle.setAttribute('r', r.toFixed(1));
+          badgeCircle.setAttribute('stroke-width', Math.max(1.8, r * 0.16).toFixed(1));
+          badgeText.setAttribute('x', cx.toFixed(1));
+          badgeText.setAttribute('y', (cy + r * 0.36).toFixed(1));
+          badgeText.setAttribute('font-size', (sym.length > 1 ? r * 0.92 : r * 1.15).toFixed(1));
+        }
+      }
+    };
+    syncReviewSvgRef.current();
+  });
+
   // Mount Three.js controller once (safe cleanup disposes every GPU resource).
   useEffect(() => {
     const host = hostRef.current;
@@ -444,7 +545,11 @@ export function Board3D({
       return;
     }
     controllerRef.current = ctrl;
+    ctrl.setOnRender(() => {
+      syncReviewSvgRef.current();
+    });
     return () => {
+      ctrl.setOnRender(null);
       ctrl.dispose();
       controllerRef.current = null;
     };
@@ -544,6 +649,85 @@ export function Board3D({
           }
         }}
       />
+
+      {sandbox === null && reviewMove !== null && (reviewPlayed !== null || reviewBest !== null) && (() => {
+        const playedColor = CLASS_COLOR[reviewMove.classification];
+        const badgeSymbol = CLASS_BADGE_SYMBOL[reviewMove.classification];
+        return (
+          <svg
+            ref={reviewSvgRef}
+            className="board3d-review-overlay"
+            viewBox="0 0 600 600"
+            aria-hidden="true"
+          >
+            <defs>
+              <marker
+                id="hq3d-played-arrow-head"
+                markerWidth="3"
+                markerHeight="3"
+                refX="2.1"
+                refY="1.5"
+                orient="auto"
+              >
+                <polygon points="0 0, 3 1.5, 0 3" fill={playedColor} />
+              </marker>
+              <marker
+                id="hq3d-best-arrow-head"
+                markerWidth="3"
+                markerHeight="3"
+                refX="2.1"
+                refY="1.5"
+                orient="auto"
+              >
+                <polygon points="0 0, 3 1.5, 0 3" fill="#1f6f3b" />
+              </marker>
+            </defs>
+            {reviewPlayed !== null && (
+              <line
+                ref={playedLineRef}
+                data-arrow-kind="played"
+                stroke={playedColor}
+                strokeOpacity={showDifferentBest ? 0.58 : 0.8}
+                strokeWidth="7"
+                strokeLinecap="round"
+                markerEnd="url(#hq3d-played-arrow-head)"
+              />
+            )}
+            {showDifferentBest && (
+              <line
+                ref={bestLineRef}
+                data-arrow-kind="best"
+                stroke="#1f6f3b"
+                strokeOpacity="0.9"
+                strokeWidth="7"
+                strokeLinecap="round"
+                markerEnd="url(#hq3d-best-arrow-head)"
+              />
+            )}
+            {!showPreMoveBoard && reviewPlayed !== null && (
+              <g ref={badgeGroupRef} data-testid="review-dest-badge">
+                <circle
+                  ref={badgeCircleRef}
+                  r="13"
+                  fill={playedColor}
+                  stroke="#ffffff"
+                  strokeWidth="2.2"
+                />
+                <text
+                  ref={badgeTextRef}
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize={badgeSymbol.length > 1 ? '12' : '15'}
+                  fontWeight="800"
+                  fontFamily="ui-sans-serif, system-ui, sans-serif"
+                >
+                  {badgeSymbol}
+                </text>
+              </g>
+            )}
+          </svg>
+        );
+      })()}
 
       {/* Keyboard- & screen-reader-accessible board grid synced with the 3D scene */}
       <div

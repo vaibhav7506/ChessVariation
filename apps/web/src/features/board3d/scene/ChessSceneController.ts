@@ -133,6 +133,7 @@ export class ChessSceneController {
 
   private rafId: number | null = null;
   private resizeObserver: ResizeObserver;
+  private onRenderCallback: (() => void) | null = null;
   private disposed = false;
 
   public constructor(
@@ -714,6 +715,41 @@ export class ChessSceneController {
     }
   };
 
+  public setOnRender(callback: (() => void) | null): void {
+    this.onRenderCallback = callback;
+    if (callback !== null) {
+      callback();
+    }
+  }
+
+  public getViewportSize(): { readonly width: number; readonly height: number } {
+    return {
+      width: Math.max(240, this.container.clientWidth),
+      height: Math.max(240, this.container.clientHeight),
+    };
+  }
+
+  /** Projects a 3D square center into canvas pixel coordinates for crisp SVG overlays. */
+  public projectSquareToPx(
+    square: Square,
+    yOffset = 0.08,
+  ): { readonly x: number; readonly y: number } | null {
+    if (this.disposed || square < 0 || square > 63) {
+      return null;
+    }
+    const { x, z } = squareToWorldXZ(square);
+    const v = new THREE.Vector3(x, yOffset, z);
+    v.project(this.camera);
+    if (v.z < -1 || v.z > 1) {
+      return null;
+    }
+    const { width, height } = this.getViewportSize();
+    return {
+      x: (v.x * 0.5 + 0.5) * width,
+      y: (-v.y * 0.5 + 0.5) * height,
+    };
+  }
+
   private renderFrame(): void {
     if (this.composer !== null && this.bloomEnabled) {
       if (this.bloomPass !== null) {
@@ -723,6 +759,7 @@ export class ChessSceneController {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    this.onRenderCallback?.();
   }
 
   public dispose(): void {

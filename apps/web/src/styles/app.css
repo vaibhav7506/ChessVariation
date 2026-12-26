@@ -3067,6 +3067,15 @@ select {
 
 /* Invisible keyboard- & screen-reader-accessible grid overlay aligned to 3D board.
    Pointer events pass through straight to the Three.js canvas raycaster. */
+.board3d-review-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
 .board3d-a11y-grid {
   position: absolute;
   inset: 8%;
