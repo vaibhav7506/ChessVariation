@@ -1,5 +1,7 @@
 import type {
+  BoardDims,
   Color,
+  CustomSetup,
   HiddenQueenPublicVariantState,
   HiddenQueenSetupConfig,
   HiddenQueenViewerSecret,
@@ -10,12 +12,16 @@ import type {
   Square,
 } from '@hidden-queen/engine';
 
-export type OnlineRulesetId = 'standard' | 'hidden-queen';
+export type OnlineRulesetId = 'standard' | 'hidden-queen' | 'custom';
 
 export type RoomPhase = 'waiting-for-opponent' | 'secret-setup' | 'playing' | 'finished';
 
 export type ClientMessage =
-  | { readonly type: 'create-room'; readonly rulesetId: OnlineRulesetId }
+  | {
+      readonly type: 'create-room';
+      readonly rulesetId: OnlineRulesetId;
+      readonly customSetup?: CustomSetup;
+    }
   | { readonly type: 'join-room'; readonly roomCode: string }
   | {
       readonly type: 'rejoin-room';
@@ -65,6 +71,9 @@ export interface RoomSnapshotPayload {
   readonly legalMoves: readonly Move[];
   /** Revealed only AFTER the game has finished so clients can run Truth vs Belief review. */
   readonly postGameSecrets?: HiddenQueenSetupConfig;
+  /** Present when `rulesetId === 'custom'` so clients know exact board size and initial setup. */
+  readonly customDims?: BoardDims;
+  readonly customSetup?: CustomSetup;
 }
 
 export type ServerMessage =

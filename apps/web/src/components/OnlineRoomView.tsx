@@ -36,6 +36,7 @@ import {
   PREMOVE_SET_MESSAGE,
   type Premove,
 } from '../game/premove.js';
+import { CustomOnlineRoomView } from './CustomOnlineRoomView.js';
 import { ChessPiece } from './PieceSprite.js';
 
 interface OnlineRoomViewProps {
@@ -77,6 +78,10 @@ export function OnlineRoomView({
   const getClient = () => {
     clientRef.current ??= new OnlineRoomClient(getDefaultServerUrl(), {
       onRoomState(payload) {
+        if (payload.rulesetId === 'custom') {
+          clientRef.current?.close();
+          clientRef.current = null;
+        }
         setError(null);
         setRoom(payload);
         setSelectedSq(null);
@@ -239,6 +244,15 @@ export function OnlineRoomView({
           </div>
         </div>
       </main>
+    );
+  }
+
+  if (room.rulesetId === 'custom') {
+    return (
+      <CustomOnlineRoomView
+        initialSnapshot={room}
+        onExit={onExit}
+      />
     );
   }
 
@@ -959,7 +973,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
           </div>
           <p className="help-text eval-unavailable-note">
             {getLiveEvalAvailability({
-              mode: room.rulesetId,
+              mode: room.rulesetId === 'hidden-queen' ? 'hidden-queen' : 'standard',
               opponentType: 'human',
               isOnline: true,
             }).reason}

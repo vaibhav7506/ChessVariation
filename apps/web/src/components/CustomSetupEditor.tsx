@@ -37,6 +37,7 @@ export interface CustomSetupEditorProps {
   readonly initialSetup?: CustomSetup;
   readonly initialError?: string | null;
   readonly onStart: (setup: CustomSetup, opponent: CustomOpponentConfig) => void;
+  readonly onStartOnline?: (setup: CustomSetup) => void;
   readonly onBack: () => void;
 }
 
@@ -56,6 +57,7 @@ export function CustomSetupEditor({
   initialSetup,
   initialError = null,
   onStart,
+  onStartOnline,
   onBack,
 }: CustomSetupEditorProps) {
   const [setup, setSetup] = useState<CustomSetup>(initialSetup ?? DEFAULT_PRESET);
@@ -495,6 +497,18 @@ export function CustomSetupEditor({
             >
               Copy share link
             </button>
+            {onStartOnline !== undefined && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!validation.ok}
+                onClick={() => {
+                  onStartOnline(setup);
+                }}
+              >
+                Create online room
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary"

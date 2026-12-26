@@ -24,9 +24,9 @@ describe('Custom generic eval, capped search & relative review (C4)', () => {
     const advPawn = createVariableGameFromFen('4k5/10/P9/10/10/10/10/10/10/4K5 w - - 0 1');
     expect(evaluateVariableCpWhite(advPawn)).toBeGreaterThan(evaluateVariableCpWhite(backPawn));
 
-    // Central knight scores higher than corner knight on a 10x10 board
-    const cornerN = createVariableGameFromFen('4k5/10/10/10/10/10/10/10/10/N3K5 w - - 0 1');
-    const centerN = createVariableGameFromFen('4k5/10/10/10/10/4N5/10/10/10/4K5 w - - 0 1');
+    // Central knight scores higher than corner knight on a 10x10 board (add pawns so not K+N vs K draw)
+    const cornerN = createVariableGameFromFen('4k5/10/p9/10/10/10/10/P9/10/N3K5 w - - 0 1');
+    const centerN = createVariableGameFromFen('4k5/10/p9/10/10/4N5/10/P9/10/4K5 w - - 0 1');
     expect(evaluateVariableCpWhite(centerN)).toBeGreaterThan(evaluateVariableCpWhite(cornerN));
   });
 

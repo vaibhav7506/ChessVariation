@@ -157,7 +157,10 @@ wss.on('connection', (ws) => {
 
     switch (msg.type) {
       case 'create-room':
-        sendEnvelopes(manager.createRoom(connId, msg.rulesetId).envelopes);
+        sendEnvelopes(
+          manager.createRoom(connId, msg.rulesetId, Date.now(), msg.customSetup)
+            .envelopes,
+        );
         break;
       case 'join-room':
         sendEnvelopes(manager.joinRoom(connId, msg.roomCode).envelopes);

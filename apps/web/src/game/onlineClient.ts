@@ -1,5 +1,7 @@
 import type {
+  BoardDims,
   Color,
+  CustomSetup,
   HiddenQueenPublicVariantState,
   HiddenQueenSetupConfig,
   HiddenQueenViewerSecret,
@@ -10,7 +12,7 @@ import type {
   Square,
 } from '@hidden-queen/engine';
 
-export type OnlineRulesetId = 'standard' | 'hidden-queen';
+export type OnlineRulesetId = 'standard' | 'hidden-queen' | 'custom';
 export type OnlinePhase =
   | 'waiting-for-opponent'
   | 'secret-setup'
@@ -33,10 +35,16 @@ export interface OnlineRoomSnapshot {
   >;
   readonly legalMoves: readonly Move[];
   readonly postGameSecrets?: HiddenQueenSetupConfig;
+  readonly customDims?: BoardDims;
+  readonly customSetup?: CustomSetup;
 }
 
 type OutboundMsg =
-  | { readonly type: 'create-room'; readonly rulesetId: OnlineRulesetId }
+  | {
+      readonly type: 'create-room';
+      readonly rulesetId: OnlineRulesetId;
+      readonly customSetup?: CustomSetup;
+    }
   | { readonly type: 'join-room'; readonly roomCode: string }
   | { readonly type: 'rejoin-room'; readonly roomCode: string; readonly rejoinToken: string }
   | { readonly type: 'pick-secret-pawn'; readonly pieceId: PieceId }

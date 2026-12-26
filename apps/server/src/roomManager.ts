@@ -1,15 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import {
+  applyVariableMove,
   createGame,
+  createGameFromCustomSetup,
   drawByAgreement,
+  drawVariableGameByAgreement,
   getLegalMoves,
+  getVariableLegalMoves,
   hiddenQueenRuleset,
+  isVariableInCheck,
   oppositeColor,
   project,
   resign,
+  resignVariableGame,
   standardRuleset,
   tryApplyMove,
+  validateCustomSetup,
   type Color,
+  type CustomSetup,
   type FullState,
   type HiddenQueenPublicVariantState,
   type HiddenQueenSetupConfig,
@@ -19,6 +27,7 @@ import {
   type PieceId,
   type PlayerView,
   type PromotionRole,
+  type VariableGameState,
 } from '@hidden-queen/engine';
 import type {
   OnlineRulesetId,
@@ -45,6 +54,11 @@ type RoomFullState =
         HiddenQueenVariantState,
         HiddenQueenPublicVariantState
       >;
+    }
+  | {
+      readonly kind: 'custom';
+      readonly state: VariableGameState;
+      readonly setup: CustomSetup;
     };
 
 export interface SeatRecord {
@@ -111,14 +125,22 @@ function errorEnvelope(
   };
 }
 
-function baseOf(active: RoomFullState): FullState {
-  return active.kind === 'standard' ? active.state : active.state;
+function baseTurnOf(active: RoomFullState): Color {
+  return active.kind === 'custom' ? active.state.turn : active.state.turn;
+}
+
+function baseStatusOf(active: RoomFullState) {
+  return active.kind === 'custom' ? active.state.status : active.state.status;
 }
 
 function legalMovesOf(active: RoomFullState): readonly Move[] {
-  return active.kind === 'standard'
-    ? getLegalMoves(active.state, standardRuleset)
-    : getLegalMoves(active.state, hiddenQueenRuleset);
+  if (active.kind === 'standard') {
+    return getLegalMoves(active.state, standardRuleset);
+  }
+  if (active.kind === 'hidden-queen') {
+    return getLegalMoves(active.state, hiddenQueenRuleset);
+  }
+  return getVariableLegalMoves(active.state);
 }
 
 function projectForSeat(
@@ -128,9 +150,32 @@ function projectForSeat(
   HiddenQueenPublicVariantState | undefined,
   HiddenQueenViewerSecret | undefined
 > {
-  return active.kind === 'standard'
-    ? project(active.state, seat, standardRuleset)
-    : project(active.state, seat, hiddenQueenRuleset);
+  if (active.kind === 'standard') {
+    return project(active.state, seat, standardRuleset);
+  }
+  if (active.kind === 'hidden-queen') {
+    return project(active.state, seat, hiddenQueenRuleset);
+  }
+  const st = active.state;
+  return {
+    __kind: 'PlayerView',
+    viewer: seat,
+    rulesetId: 'custom',
+    board: st.board,
+    turn: st.turn,
+    castling: st.castling,
+    enPassantSquare: st.enPassantSquare,
+    halfMoveClock: st.halfMoveClock,
+    fullMoveNumber: st.fullMoveNumber,
+    lastMove: st.history[st.history.length - 1] ?? null,
+    moveCount: st.history.length,
+    history: st.history,
+    capturedPieces: st.capturedPieces,
+    status: st.status,
+    inCheck: isVariableInCheck(st.board, st.dims, st.turn),
+    publicVariantState: undefined,
+    viewerSecret: null,
+  };
 }
 
 function buildSnapshot(
@@ -142,8 +187,7 @@ function buildSnapshot(
   if (seatRecord === null) {
     throw new Error(`Seat ${seat} is empty`);
   }
-  const base = baseOf(room.active);
-  const canMove = room.phase === 'playing' && base.turn === seat;
+  const canMove = room.phase === 'playing' && baseTurnOf(room.active) === seat;
 
   const deadlineFor = (color: Color): number | null => {
     const s = room.seats[color];
@@ -181,6 +225,12 @@ function buildSnapshot(
     legalMoves: canMove ? legalMovesOf(room.active) : [],
     ...(room.phase === 'finished' && room.secretConfig !== null
       ? { postGameSecrets: room.secretConfig }
+      : {}),
+    ...(room.active.kind === 'custom'
+      ? {
+          customDims: room.active.state.dims,
+          customSetup: room.active.setup,
+        }
       : {}),
   };
 }
@@ -239,6 +289,7 @@ export class RoomManager {
     connectionId: string,
     rulesetId: OnlineRulesetId,
     now = Date.now(),
+    customSetup?: CustomSetup,
   ): RoomMutationResult {
     if (this.rooms.size >= this.maxRooms) {
       return errorEnvelope(
@@ -246,6 +297,32 @@ export class RoomManager {
         'SERVER_BUSY',
         'Room limit reached. Please try again shortly.',
       );
+    }
+
+    let initialActive: RoomFullState;
+    if (rulesetId === 'custom') {
+      if (customSetup === undefined) {
+        return errorEnvelope(
+          connectionId,
+          'INVALID_CUSTOM_SETUP',
+          'A custom setup configuration is required for custom rooms.',
+        );
+      }
+      const validation = validateCustomSetup(customSetup);
+      if (!validation.ok) {
+        return errorEnvelope(
+          connectionId,
+          'INVALID_CUSTOM_SETUP',
+          validation.errors.map((e) => e.message).join(' '),
+        );
+      }
+      initialActive = {
+        kind: 'custom',
+        state: createGameFromCustomSetup(customSetup),
+        setup: customSetup,
+      };
+    } else {
+      initialActive = { kind: 'standard', state: createGame(standardRuleset) };
     }
 
     this.detachConnection(connectionId, now);
@@ -259,7 +336,6 @@ export class RoomManager {
       );
     }
 
-    const baseStd = createGame(standardRuleset);
     const room: RoomRecord = {
       code,
       rulesetId,
@@ -275,7 +351,7 @@ export class RoomManager {
       },
       secretPicks: { w: null, b: null },
       secretConfig: null,
-      active: { kind: 'standard', state: baseStd },
+      active: initialActive,
       drawOfferFrom: null,
       silentPremoveRejectUsed: { w: false, b: false },
       createdAt: now,
@@ -431,7 +507,7 @@ export class RoomManager {
       );
     }
 
-    const board = baseOf(room.active).board;
+    const board = room.active.state.board;
     const valid = board.some(
       (piece) => piece?.id === pieceId && piece.color === color && piece.role === 'p',
     );
@@ -484,8 +560,7 @@ export class RoomManager {
     if (room.phase !== 'playing') {
       return errorEnvelope(connectionId, 'INVALID_PHASE', 'Game is not in progress.');
     }
-    const base = baseOf(room.active);
-    if (base.turn !== color) {
+    if (baseTurnOf(room.active) !== color) {
       return errorEnvelope(connectionId, 'NOT_YOUR_TURN', 'It is not your turn.');
     }
 
@@ -494,7 +569,18 @@ export class RoomManager {
         ? { from: input.from, to: input.to, promotion: input.promotion }
         : { from: input.from, to: input.to };
 
-    if (room.active.kind === 'standard') {
+    if (room.active.kind === 'custom') {
+      try {
+        const nextState = applyVariableMove(room.active.state, moveInput);
+        room.active = { kind: 'custom', state: nextState, setup: room.active.setup };
+      } catch (err) {
+        return errorEnvelope(
+          connectionId,
+          'ILLEGAL_MOVE',
+          err instanceof Error ? err.message : 'Illegal move.',
+        );
+      }
+    } else if (room.active.kind === 'standard') {
       const res = tryApplyMove(room.active.state, moveInput, standardRuleset);
       if (!res.ok) {
         return errorEnvelope(connectionId, 'ILLEGAL_MOVE', res.message);
@@ -530,7 +616,7 @@ export class RoomManager {
           // cleanly and broadcast to both seats.
           room.active = { kind: 'hidden-queen', state: res.state };
           room.updatedAt = now;
-          if (baseOf(room.active).status.status !== 'ongoing') {
+          if (baseStatusOf(room.active).status !== 'ongoing') {
             room.phase = 'finished';
             room.drawOfferFrom = null;
             room.silentPremoveRejectUsed = { w: false, b: false };
@@ -564,7 +650,7 @@ export class RoomManager {
     // Legal move advanced the turn — reset silent premove reject counters for the new turn.
     room.silentPremoveRejectUsed = { w: false, b: false };
     room.drawOfferFrom = null;
-    if (baseOf(room.active).status.status !== 'ongoing') {
+    if (baseStatusOf(room.active).status !== 'ongoing') {
       room.phase = 'finished';
     }
     room.updatedAt = now;
@@ -587,7 +673,9 @@ export class RoomManager {
     room.active =
       room.active.kind === 'standard'
         ? { kind: 'standard', state: resign(room.active.state, color) }
-        : { kind: 'hidden-queen', state: resign(room.active.state, color) };
+        : room.active.kind === 'hidden-queen'
+          ? { kind: 'hidden-queen', state: resign(room.active.state, color) }
+          : { kind: 'custom', state: resignVariableGame(room.active.state, color), setup: room.active.setup };
     room.phase = 'finished';
     room.drawOfferFrom = null;
     room.updatedAt = now;
@@ -632,7 +720,9 @@ export class RoomManager {
     room.active =
       room.active.kind === 'standard'
         ? { kind: 'standard', state: drawByAgreement(room.active.state) }
-        : { kind: 'hidden-queen', state: drawByAgreement(room.active.state) };
+        : room.active.kind === 'hidden-queen'
+          ? { kind: 'hidden-queen', state: drawByAgreement(room.active.state) }
+          : { kind: 'custom', state: drawVariableGameByAgreement(room.active.state), setup: room.active.setup };
     room.phase = 'finished';
     room.drawOfferFrom = null;
     room.updatedAt = now;
@@ -679,7 +769,9 @@ export class RoomManager {
           room.active =
             room.active.kind === 'standard'
               ? { kind: 'standard', state: resign(room.active.state, color) }
-              : { kind: 'hidden-queen', state: resign(room.active.state, color) };
+              : room.active.kind === 'hidden-queen'
+                ? { kind: 'hidden-queen', state: resign(room.active.state, color) }
+                : { kind: 'custom', state: resignVariableGame(room.active.state, color), setup: room.active.setup };
           room.phase = 'finished';
           room.drawOfferFrom = null;
           room.updatedAt = now;

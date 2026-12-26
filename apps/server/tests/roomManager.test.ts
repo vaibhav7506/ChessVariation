@@ -1,7 +1,9 @@
 import {
   algebraicToSquare,
+  algebraicToSquareDims,
   asPieceId,
   createGame,
+  CUSTOM_SETUP_PRESETS,
   formatTerminalSecretGuard,
   hiddenQueenRuleset,
 } from '@hidden-queen/engine';
@@ -349,6 +351,82 @@ describe('RoomManager authoritative server', () => {
       if (guard !== undefined) {
         expect(formatTerminalSecretGuard(guard)).toBe("White's Secret Queen on b2 guarded g7.");
       }
+    }
+  });
+
+  it('validates custom setups server-side and runs a custom 6x6 online room end to end', () => {
+    const manager = new RoomManager();
+
+    // Missing setup rejected
+    const missing = manager.createRoom('w', 'custom');
+    expect(missing.ok).toBe(false);
+    expect(missing.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'INVALID_CUSTOM_SETUP',
+    });
+
+    // Invalid setup (missing Black king) rejected
+    const bad = manager.createRoom('w', 'custom', Date.now(), {
+      width: 5,
+      height: 5,
+      counts: {
+        w: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 1 },
+        b: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
+      },
+      placements: [{ square: 0, color: 'w', role: 'k' }],
+      turn: 'w',
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'INVALID_CUSTOM_SETUP',
+    });
+
+    // Valid Small 6x6 Skirmish room
+    const preset6 = CUSTOM_SETUP_PRESETS.find((p) => p.presetId === 'small-6x6-skirmish');
+    expect(preset6).toBeDefined();
+    if (preset6 === undefined) return;
+
+    const created = manager.createRoom('w', 'custom', Date.now(), preset6);
+    expect(created.ok).toBe(true);
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    const cEnv = created.envelopes[0];
+    expect(cEnv?.message.type).toBe('room-state');
+    if (cEnv?.message.type === 'room-state') {
+      expect(cEnv.message.payload.customDims).toEqual({ width: 6, height: 6 });
+      expect(cEnv.message.payload.customSetup).toEqual(preset6);
+    }
+
+    const joined = manager.joinRoom('b', code);
+    expect(joined.ok).toBe(true);
+
+    const dims = { width: 6, height: 6 };
+    // Legal pawn move c2 -> c3
+    const mv = manager.makeMove('w', {
+      from: algebraicToSquareDims('c2', dims),
+      to: algebraicToSquareDims('c3', dims),
+    });
+    expect(mv.ok).toBe(true);
+
+    // Illegal move rejected authoritatively
+    const illegal = manager.makeMove('b', {
+      from: algebraicToSquareDims('c5', dims),
+      to: algebraicToSquareDims('c1', dims),
+    });
+    expect(illegal.ok).toBe(false);
+    expect(illegal.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'ILLEGAL_MOVE',
+    });
+
+    // Resign ends custom room cleanly
+    const resigned = manager.resign('b');
+    expect(resigned.ok).toBe(true);
+    const rEnv = resigned.envelopes[0];
+    if (rEnv?.message.type === 'room-state') {
+      expect(rEnv.message.payload.phase).toBe('finished');
+      expect(rEnv.message.payload.view.status).toEqual({ status: 'resigned', winner: 'w' });
     }
   });
 });

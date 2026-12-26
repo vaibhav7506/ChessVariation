@@ -10,6 +10,7 @@ import { Board } from './components/Board.js';
 import { CapturedPieces } from './components/CapturedPieces.js';
 import { Clock } from './components/Clock.js';
 import { CustomGameView } from './components/CustomGameView.js';
+import { CustomOnlineRoomView } from './components/CustomOnlineRoomView.js';
 import { CustomSetupEditor, type CustomOpponentConfig } from './components/CustomSetupEditor.js';
 import { EvalBar } from './components/EvalBar.js';
 import { GameControls } from './components/GameControls.js';
@@ -331,7 +332,7 @@ function AppContent() {
     return null;
   });
   const [customState, setCustomState] = useState<{
-    readonly phase: 'editor' | 'play';
+    readonly phase: 'editor' | 'play' | 'online';
     readonly setup?: CustomSetup;
     readonly opponent?: CustomOpponentConfig;
     readonly error?: string | null;
@@ -354,7 +355,11 @@ function AppContent() {
     return null;
   });
 
-  const isInGame = onlineState !== null || customState?.phase === 'play' || snapshot.screen === 'playing';
+  const isInGame =
+    onlineState !== null ||
+    customState?.phase === 'play' ||
+    customState?.phase === 'online' ||
+    snapshot.screen === 'playing';
   const isReviewOpen = onlineState === null && customState === null && snapshot.review.open;
 
   useEffect(() => {
@@ -532,7 +537,22 @@ function AppContent() {
                 clockConfig: customState.clockConfig,
               });
             }}
+            onStartOnline={(setup) => {
+              setCustomState({
+                phase: 'online',
+                setup,
+                error: null,
+                clockConfig: customState.clockConfig,
+              });
+            }}
             onBack={() => {
+              setCustomState(null);
+            }}
+          />
+        ) : customState.phase === 'online' ? (
+          <CustomOnlineRoomView
+            setup={customState.setup}
+            onExit={() => {
               setCustomState(null);
             }}
           />
