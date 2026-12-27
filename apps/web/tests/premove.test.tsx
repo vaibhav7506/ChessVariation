@@ -13,12 +13,20 @@ import {
   toPublicSnapshot,
 } from '../src/game/gameReducer.js';
 import {
+  appendPremove,
+  applyOptimisticPremoveToBoard,
   assertPlayerViewForPremove,
+  buildVirtualPremoveView,
   isPremoveAvailable,
   isPromotionPremove,
   isPseudoLegalPremove,
+  loadAskPremovePromotion,
+  loadShowPremoveArrow,
+  MAX_PREMOVE_CHAIN,
   PREMOVE_CANCELLED_MESSAGE,
   PREMOVE_SET_MESSAGE,
+  saveAskPremovePromotion,
+  saveShowPremoveArrow,
 } from '../src/game/premove.js';
 
 describe('premove pure helpers (PlayerView only)', () => {
@@ -187,13 +195,13 @@ describe('premove reducer behavior & Hidden Queen leak safety', () => {
     expect(json).not.toContain('b-p-');
     expect(json).not.toContain('pieceId');
 
-    // Bot replies e5 -> premove Nf3 executes cleanly!
+    // Bot replies e5 -> premove Nf3 executes ATOMICALLY inside apply-bot-move (1 transition!)
     vsBot = gameReducer(vsBot, { type: 'apply-bot-move', uci: 'e7e5', now: 500 });
-    vsBot = gameReducer(vsBot, { type: 'execute-premove', now: 600 });
     expect(vsBot.premove).toBeNull();
     expect(vsBot.premoveNotice).toBeNull();
     const snap = toPublicSnapshot(vsBot);
     expect(snap.view.lastMove?.san).toBe('Nf3');
+    expect(snap.view.moveCount).toBe(3);
   });
 
   it('cancels illegal premove silently with generic wording and works with promotions', () => {
@@ -214,7 +222,7 @@ describe('premove reducer behavior & Hidden Queen leak safety', () => {
     vsBot = gameReducer(vsBot, { type: 'execute-premove', now: 600 });
 
     expect(vsBot.premove).toBeNull();
-    expect(vsBot.premoveNotice).toBe(PREMOVE_CANCELLED_MESSAGE);
+    expect(vsBot.premoveNotice).toBeNull();
     expect(vsBot.announcement).toBe(PREMOVE_CANCELLED_MESSAGE);
     expect(toPublicSnapshot(vsBot).view.turn).toBe('w');
 
@@ -291,7 +299,7 @@ describe('premove reducer behavior & Hidden Queen leak safety', () => {
     // Execute premove -> MUST cancel silently with generic message AND NEVER reveal White's queen!
     s = gameReducer(s, { type: 'execute-premove', now: 1000 });
     expect(s.premove).toBeNull();
-    expect(s.premoveNotice).toBe(PREMOVE_CANCELLED_MESSAGE);
+    expect(s.premoveNotice).toBeNull();
     expect(s.announcement).toBe(PREMOVE_CANCELLED_MESSAGE);
     if (s.activeState.kind === 'hidden-queen') {
       expect(s.activeState.state.publicVariantState.revealed.w).toBe(false);
@@ -317,5 +325,92 @@ describe('premove reducer behavior & Hidden Queen leak safety', () => {
       expect(s.activeState.state.publicVariantState.revealed.b).toBe(true);
       expect(s.activeState.state.board[algebraicToSquare('d4')]?.role).toBe('q');
     }
+  });
+
+  it('supports premove chains up to 3 using a virtual PlayerView board and executes/invalidates atomically', () => {
+    window.localStorage.clear();
+    expect(loadAskPremovePromotion()).toBe(false);
+    expect(loadShowPremoveArrow()).toBe(false);
+    saveAskPremovePromotion(true);
+    saveShowPremoveArrow(true);
+    expect(loadAskPremovePromotion()).toBe(true);
+    expect(loadShowPremoveArrow()).toBe(true);
+
+    let s = gameReducer(createInitialControllerState(), {
+      type: 'start-game',
+      mode: 'standard',
+      opponentType: 'bot',
+      humanColor: 'w',
+      clockConfig: null,
+    });
+    s = gameReducer(s, { type: 'submit-san', san: 'e4', now: 100 });
+    const baseView = toPublicSnapshot(s).view;
+
+    const p1 = { from: algebraicToSquare('g1'), to: algebraicToSquare('f3') };
+    const p2 = { from: algebraicToSquare('f3'), to: algebraicToSquare('g5') };
+    const p3 = { from: algebraicToSquare('f1'), to: algebraicToSquare('c4') };
+    const p4 = { from: algebraicToSquare('d2'), to: algebraicToSquare('d3') };
+
+    const v1 = buildVirtualPremoveView(baseView, [p1], 'w');
+    expect(isPseudoLegalPremove(v1, 'w', p2.from, p2.to)).toBe(true);
+    expect(v1.board[p2.from]?.role).toBe('n');
+    expect(v1.board[p1.from]).toBeNull();
+
+    // Queue 3 moves; 4th is ignored (MAX_PREMOVE_CHAIN = 3)
+    s = gameReducer(s, { type: 'set-premove', premove: p1 });
+    s = gameReducer(s, { type: 'set-premove', premove: p2 });
+    s = gameReducer(s, { type: 'set-premove', premove: p3 });
+    s = gameReducer(s, { type: 'set-premove', premove: p4 });
+    expect(s.premoveQueue).toHaveLength(MAX_PREMOVE_CHAIN);
+    expect(s.premove).toEqual(p1);
+
+    // Optimistic board helper moves knight cleanly without mutating original
+    const optBoard = applyOptimisticPremoveToBoard(baseView.board, p1);
+    expect(optBoard[p1.to]?.role).toBe('n');
+    expect(optBoard[p1.from]).toBeNull();
+    expect(baseView.board[p1.from]?.role).toBe('n');
+
+    // Opponent replies e5 -> p1 executes atomically; p2 & p3 remain armed!
+    s = gameReducer(s, { type: 'apply-bot-move', uci: 'e7e5', now: 200 });
+    expect(toPublicSnapshot(s).view.lastMove?.san).toBe('Nf3');
+    expect(s.premoveQueue).toEqual([p2, p3]);
+    expect(s.premove).toEqual(p2);
+
+    // Opponent replies Nc6 -> p2 executes atomically; p3 remains armed!
+    s = gameReducer(s, { type: 'apply-bot-move', uci: 'b8c6', now: 300 });
+    expect(toPublicSnapshot(s).view.lastMove?.san).toBe('Ng5');
+    expect(s.premoveQueue).toEqual([p3]);
+
+    // Opponent replies d5 -> p3 executes atomically; queue is now empty!
+    s = gameReducer(s, { type: 'apply-bot-move', uci: 'd7d5', now: 400 });
+    expect(toPublicSnapshot(s).view.lastMove?.san).toBe('Bc4');
+    expect(s.premoveQueue).toHaveLength(0);
+    expect(s.premove).toBeNull();
+
+    // Illegal head cancels the ENTIRE remaining chain silently!
+    s = gameReducer(s, {
+      type: 'set-premove',
+      premove: { from: algebraicToSquare('c4'), to: algebraicToSquare('d5') },
+    });
+    s = gameReducer(s, {
+      type: 'set-premove',
+      premove: { from: algebraicToSquare('d2'), to: algebraicToSquare('d4') },
+    });
+    expect(s.premoveQueue).toHaveLength(2);
+    s = gameReducer(s, { type: 'apply-bot-move', uci: 'd5c4', now: 500 });
+    expect(s.premoveQueue).toHaveLength(0);
+    expect(s.premove).toBeNull();
+    expect(s.premoveNotice).toBeNull();
+    expect(s.announcement).toBe(PREMOVE_CANCELLED_MESSAGE);
+
+    // cancel-premove clears entire chain cleanly too (play a White move first so it's bot's turn)
+    s = gameReducer(s, { type: 'submit-san', san: 'Nc3', now: 550 });
+    s = gameReducer(s, { type: 'set-premove', premove: { from: algebraicToSquare('d2'), to: algebraicToSquare('d3') } });
+    s = gameReducer(s, { type: 'set-premove', premove: { from: algebraicToSquare('d3'), to: algebraicToSquare('d4') } });
+    expect(s.premoveQueue).toHaveLength(2);
+    s = gameReducer(s, { type: 'cancel-premove' });
+    expect(s.premoveQueue).toHaveLength(0);
+    expect(s.premove).toBeNull();
+    expect(appendPremove([p1, p2, p3], p4)).toHaveLength(3);
   });
 });

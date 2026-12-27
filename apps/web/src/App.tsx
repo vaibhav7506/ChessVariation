@@ -273,11 +273,6 @@ function GameWorkspace({
             {reveal.reason === 'king-safety' ? '. Choose another move.' : ''}
           </div>
         )}
-        {snapshot.premoveNotice !== null && (
-          <div className="premove-notice" role="status" aria-live="polite">
-            {snapshot.premoveNotice}
-          </div>
-        )}
         {snapshot.botError !== null && (
           <div className="inline-prompt" role="alert">
             <span className="san-error">{snapshot.botError}</span>

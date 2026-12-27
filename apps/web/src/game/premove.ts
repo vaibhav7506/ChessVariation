@@ -26,6 +26,183 @@ export interface Premove {
 
 export const PREMOVE_SET_MESSAGE = 'Premove set';
 export const PREMOVE_CANCELLED_MESSAGE = 'Premove cancelled';
+export const MAX_PREMOVE_CHAIN = 3;
+
+export function appendPremove(
+  queue: readonly Premove[],
+  pm: Premove,
+): readonly Premove[] {
+  if (queue.length >= MAX_PREMOVE_CHAIN) {
+    return queue;
+  }
+  return [...queue, pm];
+}
+
+/**
+ * Builds a virtual `PlayerView` reflecting the player's own queued premoves
+ * so each chained premove (up to 3) can be validated pseudo-legally from its
+ * expected position. Never touches or infers opponent hidden information.
+ */
+export function buildVirtualPremoveView(
+  view: AnyPlayerView,
+  queue: readonly Premove[],
+  yourColor: Color,
+): AnyPlayerView {
+  assertPlayerViewForPremove(view);
+  if (queue.length === 0) {
+    return view;
+  }
+  let board = [...view.board];
+  let castling = view.castling;
+  for (const pm of queue) {
+    const piece = board[pm.from] ?? null;
+    if (piece === null || piece.color !== yourColor) {
+      continue;
+    }
+    board = applyOptimisticPremoveToBoard(board, pm);
+    if (piece.role === 'k') {
+      castling =
+        yourColor === 'w'
+          ? { ...castling, wK: false, wQ: false }
+          : { ...castling, bK: false, bQ: false };
+    }
+  }
+  return {
+    ...view,
+    board,
+    castling,
+  };
+}
+
+export function buildVirtualCustomPremoveBoard(
+  board: readonly (Piece | null)[],
+  dims: BoardDims,
+  queue: readonly Premove[],
+  yourColor: Color,
+): (Piece | null)[] {
+  if (queue.length === 0) {
+    return [...board];
+  }
+  const next = [...board];
+  for (const pm of queue) {
+    const piece = next[pm.from] ?? null;
+    if (piece === null || piece.color !== yourColor) {
+      continue;
+    }
+    next[pm.from] = null;
+    next[pm.to] = pm.promotion !== undefined ? { ...piece, role: pm.promotion } : piece;
+    if (dims.width === 8 && dims.height === 8 && piece.role === 'k') {
+      const f1 = fileOfDims(pm.from, dims);
+      const r1 = rankOfDims(pm.from, dims);
+      const f2 = fileOfDims(pm.to, dims);
+      const r2 = rankOfDims(pm.to, dims);
+      if (r1 === r2 && Math.abs(f2 - f1) === 2) {
+        if (f2 === 6) {
+          const rook = next[r1 * 8 + 7] ?? null;
+          next[r1 * 8 + 7] = null;
+          next[r1 * 8 + 5] = rook;
+        } else if (f2 === 2) {
+          const rook = next[r1 * 8] ?? null;
+          next[r1 * 8] = null;
+          next[r1 * 8 + 3] = rook;
+        }
+      }
+    }
+  }
+  return next;
+}
+
+const ASK_PROMO_KEY = 'hq:premove-ask-promo';
+const SHOW_ARROW_KEY = 'hq:premove-show-arrow';
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+  } catch {
+    // Ignore storage errors (private mode / quota).
+  }
+  return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    window.localStorage.setItem(key, value ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors (private mode / quota).
+  }
+}
+
+export function loadAskPremovePromotion(): boolean {
+  return readBoolPref(ASK_PROMO_KEY, false);
+}
+
+export function saveAskPremovePromotion(value: boolean): void {
+  writeBoolPref(ASK_PROMO_KEY, value);
+}
+
+export function loadShowPremoveArrow(): boolean {
+  return readBoolPref(SHOW_ARROW_KEY, false);
+}
+
+export function saveShowPremoveArrow(value: boolean): void {
+  writeBoolPref(SHOW_ARROW_KEY, value);
+}
+
+/**
+ * Computes all pseudo-legal premove destination squares from `origin` for
+ * lighter preview dots (strictly from `PlayerView`).
+ */
+export function getPremoveTargets(
+  view: AnyPlayerView,
+  yourColor: Color,
+  origin: Square,
+): ReadonlySet<Square> {
+  assertPlayerViewForPremove(view);
+  const targets = new Set<Square>();
+  for (let sq = 0; sq < 64; sq++) {
+    if (sq !== origin && isPseudoLegalPremove(view, yourColor, origin, sq)) {
+      targets.add(sq);
+    }
+  }
+  return targets;
+}
+
+/**
+ * Applies a premove optimistically to a `PlayerView` board snapshot for
+ * flicker-free online rendering while awaiting server confirmation.
+ * Returns a new board array without mutating `view`.
+ */
+export function applyOptimisticPremoveToBoard(
+  board: readonly (Piece | null)[],
+  pm: Premove,
+): (Piece | null)[] {
+  const next = [...board];
+  const piece = next[pm.from] ?? null;
+  if (piece === null) return next;
+  next[pm.from] = null;
+  next[pm.to] = pm.promotion !== undefined ? { ...piece, role: pm.promotion } : piece;
+  // Handle castling rook hop visually when king moves 2 files on home rank
+  if (piece.role === 'k') {
+    const f1 = fileOf(pm.from);
+    const r1 = rankOf(pm.from);
+    const f2 = fileOf(pm.to);
+    const r2 = rankOf(pm.to);
+    if (r1 === r2 && Math.abs(f2 - f1) === 2) {
+      if (f2 === 6) {
+        const rook = next[r1 * 8 + 7] ?? null;
+        next[r1 * 8 + 7] = null;
+        next[r1 * 8 + 5] = rook;
+      } else if (f2 === 2) {
+        const rook = next[r1 * 8] ?? null;
+        next[r1 * 8] = null;
+        next[r1 * 8 + 3] = rook;
+      }
+    }
+  }
+  return next;
+}
 
 export type AnyPlayerView = PlayerView<
   HiddenQueenPublicVariantState | undefined,

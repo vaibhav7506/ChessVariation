@@ -42,6 +42,12 @@ import {
   type LiveEvalState,
 } from './liveEval.js';
 import {
+  loadAskPremovePromotion,
+  loadShowPremoveArrow,
+  saveAskPremovePromotion,
+  saveShowPremoveArrow,
+} from './premove.js';
+import {
   buildReviewCacheKey,
   loadCachedReview,
   saveCachedReview,
@@ -77,6 +83,10 @@ interface GameContextValue {
   readonly toggleShowEval: () => void;
   readonly liveEvalAvailability: LiveEvalAvailability;
   readonly liveEval: LiveEvalState | null;
+  readonly askPremovePromo: boolean;
+  readonly toggleAskPremovePromo: () => void;
+  readonly showPremoveArrow: boolean;
+  readonly toggleShowPremoveArrow: () => void;
   readonly sandbox: SandboxPublicView | null;
   readonly startSandbox: (move: ReviewedMove) => void;
   readonly playSandboxMove: (from: Square, to: Square, promotion?: PromotionRole) => void;
@@ -89,6 +99,10 @@ export interface GameProviderProps {
   readonly children: ReactNode;
   readonly workerClient?: EngineWorkerClient;
   readonly evalWorkerClient?: EvalWorkerClient;
+}
+
+function nextBotDelayMs(): number {
+  return Math.round(300 + Math.random() * 600);
 }
 
 export function GameProvider({
@@ -108,6 +122,8 @@ export function GameProvider({
   const [soundVolume, setSoundVolumeState] = useState(() => loadSoundVolume());
   const muted = !soundEnabled;
   const [showEval, setShowEval] = useState(() => loadShowEvalPreference());
+  const [askPremovePromo, setAskPremovePromo] = useState(() => loadAskPremovePromotion());
+  const [showPremoveArrow, setShowPremoveArrow] = useState(() => loadShowPremoveArrow());
   const [liveEvalRecord, setLiveEvalRecord] = useState<
     (LiveEvalState & { readonly sessionKey: string }) | null
   >(null);
@@ -145,6 +161,22 @@ export function GameProvider({
     setShowEval((prev) => {
       const next = !prev;
       saveShowEvalPreference(next);
+      return next;
+    });
+  }, []);
+
+  const toggleAskPremovePromo = useCallback(() => {
+    setAskPremovePromo((prev) => {
+      const next = !prev;
+      saveAskPremovePromotion(next);
+      return next;
+    });
+  }, []);
+
+  const toggleShowPremoveArrow = useCallback(() => {
+    setShowPremoveArrow((prev) => {
+      const next = !prev;
+      saveShowPremoveArrow(next);
       return next;
     });
   }, []);
@@ -217,7 +249,8 @@ export function GameProvider({
     let cancelled = false;
     let minDelayDone = false;
     let pendingReply: { bestMoveUci: string | null } | null = null;
-    const MIN_BOT_DELAY_MS = 1000;
+    // Jittered 300–900ms floor so premoves are usable without feeling mechanical.
+    const minBotDelayMs = nextBotDelayMs();
     const current = stateRef.current;
     const client = getClient();
     dispatch({ type: 'set-bot-thinking', thinking: true });
@@ -240,7 +273,7 @@ export function GameProvider({
     const delayTimer = window.setTimeout(() => {
       minDelayDone = true;
       flushReply();
-    }, MIN_BOT_DELAY_MS);
+    }, minBotDelayMs);
 
     const promise =
       current.activeState.kind === 'hidden-queen'
@@ -370,29 +403,8 @@ export function GameProvider({
 
   const snapshot = useMemo(() => toPublicSnapshot(state), [state]);
 
-  // Auto-execute queued vs-bot premove ~100ms after bot reply arrives so the
-  // bot's move animation stays visible.
-  const shouldExecutePremove =
-    state.screen === 'playing' &&
-    state.setupPhase === 'active' &&
-    state.opponentType === 'bot' &&
-    state.premove !== null &&
-    state.timeoutWinner === null &&
-    baseState.status.status === 'ongoing' &&
-    baseState.turn === state.humanColor &&
-    !state.review.open;
-
-  useEffect(() => {
-    if (!shouldExecutePremove) {
-      return;
-    }
-    const id = window.setTimeout(() => {
-      dispatch({ type: 'execute-premove', now: Date.now() });
-    }, 100);
-    return () => {
-      window.clearTimeout(id);
-    };
-  }, [shouldExecutePremove, baseState.history.length]);
+  // Premove execution now happens ATOMICALLY inside `apply-bot-move` in gameReducer.ts
+  // (zero artificial 100ms delay, single render, zero intermediate "your turn" frame).
 
   const isFinished =
     state.timeoutWinner !== null || baseState.status.status !== 'ongoing';
@@ -755,6 +767,10 @@ export function GameProvider({
       toggleShowEval,
       liveEvalAvailability,
       liveEval,
+      askPremovePromo,
+      toggleAskPremovePromo,
+      showPremoveArrow,
+      toggleShowPremoveArrow,
       sandbox,
       startSandbox,
       playSandboxMove,
@@ -774,6 +790,10 @@ export function GameProvider({
       toggleShowEval,
       liveEvalAvailability,
       liveEval,
+      askPremovePromo,
+      toggleAskPremovePromo,
+      showPremoveArrow,
+      toggleShowPremoveArrow,
       sandbox,
       startSandbox,
       playSandboxMove,

@@ -187,8 +187,13 @@ export function CustomGameView({
   const [sandboxPick, setSandboxPick] = useState<Square | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
+  const premoveRef = useRef<Premove | null>(null);
   const reqIdRef = useRef(0);
   const squareRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    premoveRef.current = premove;
+  }, [premove]);
 
   const liveState = historyStates[historyStates.length - 1] ?? createGameFromCustomSetup(setup);
   const isReviewing = reviewStatus === 'done' && reviewReport !== null && reviewPly !== null;
@@ -399,46 +404,7 @@ export function CustomGameView({
     [clockConfig, liveState],
   );
 
-  // Execute queued premove ~100ms after bot finishes moving (silent cancel if illegal)
-  useEffect(() => {
-    if (
-      premove === null ||
-      opponent.type !== 'bot' ||
-      isFinished ||
-      isReviewing ||
-      liveState.turn !== opponent.humanColor
-    ) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      const currentLegal = getVariableLegalMoves(liveState);
-      const match = currentLegal.find(
-        (m) =>
-          m.from === premove.from &&
-          m.to === premove.to &&
-          (premove.promotion === undefined || m.promotion === premove.promotion),
-      );
-      setPremove(null);
-      setPremovePick(null);
-      setPremovePromo(null);
-      if (match !== undefined) {
-        applyMoveRecord(match.from, match.to, match.promotion);
-      } else {
-        setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
-      }
-    }, 100);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    applyMoveRecord,
-    isFinished,
-    isReviewing,
-    liveState,
-    opponent.humanColor,
-    opponent.type,
-    premove,
-  ]);
+  // Premoves execute atomically inside the bot reply handler below (zero 100ms delay).
 
   // Review keyboard shortcuts (←/→, Home/End, ?) matching ReviewPanel
   useEffect(() => {
@@ -508,6 +474,7 @@ export function CustomGameView({
     workerRef.current?.terminate();
     workerRef.current = worker;
 
+    const minDelayMs = Math.round(300 + Math.random() * 600);
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       setBotThinking(true);
@@ -521,7 +488,7 @@ export function CustomGameView({
         timeLimitMs: opponent.botTimeLimitMs ?? diffPreset.timeLimitMs,
       };
       worker.postMessage(req);
-    }, 400);
+    }, minDelayMs);
 
     worker.onmessage = (ev: MessageEvent<EngineWorkerResponse>) => {
       if (cancelled || ev.data.id !== reqId) return;
@@ -529,7 +496,54 @@ export function CustomGameView({
       if (ev.data.type === 'search-result' && ev.data.bestMoveUci !== null) {
         try {
           const parsed = parseUciDims(ev.data.bestMoveUci, liveState.dims);
-          applyMoveRecord(parsed.from, parsed.to, parsed.promotion);
+          // ATOMIC: apply bot reply + queued premove in a single state transition!
+          const botLegal = getVariableLegalMoves(liveState);
+          const botMove = botLegal.find(
+            (m) =>
+              m.from === parsed.from &&
+              m.to === parsed.to &&
+              (parsed.promotion === undefined || m.promotion === parsed.promotion),
+          );
+          if (botMove === undefined) {
+            setWorkerError('Custom bot returned an invalid move.');
+            return;
+          }
+          const afterBot = applyVariableMove(liveState, botMove);
+          const queued = premoveRef.current;
+          if (
+            queued !== null &&
+            afterBot.status.status === 'ongoing' &&
+            afterBot.turn === opponent.humanColor
+          ) {
+            const humanLegal = getVariableLegalMoves(afterBot);
+            const pmMove = humanLegal.find(
+              (m) =>
+                m.from === queued.from &&
+                m.to === queued.to &&
+                (queued.promotion === undefined || m.promotion === queued.promotion),
+            );
+            premoveRef.current = null;
+            setPremove(null);
+            setPremovePick(null);
+            setPremovePromo(null);
+            if (pmMove !== undefined) {
+              const afterPm = applyVariableMove(afterBot, pmMove);
+              setHistoryStates((prev) => [...prev, afterBot, afterPm]);
+              const last = afterPm.history[afterPm.history.length - 1];
+              if (last !== undefined) {
+                setAnnouncement(`${opponent.humanColor === 'w' ? 'White' : 'Black'} played ${last.san}.`);
+              }
+            } else {
+              setHistoryStates((prev) => [...prev, afterBot]);
+              setAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+            }
+          } else {
+            setHistoryStates((prev) => [...prev, afterBot]);
+            const botRec = afterBot.history[afterBot.history.length - 1];
+            if (botRec !== undefined) {
+              setAnnouncement(`${botRec.san} played.`);
+            }
+          }
         } catch {
           setWorkerError('Custom bot returned an invalid move.');
         }
@@ -551,14 +565,13 @@ export function CustomGameView({
       setBotThinking(false);
     };
   }, [
-    applyMoveRecord,
     diffPreset.maxNodes,
     diffPreset.timeLimitMs,
     isBotTurn,
-    liveState.dims,
-    liveState.history,
+    liveState,
     opponent.botDepth,
     opponent.botTimeLimitMs,
+    opponent.humanColor,
     setup,
   ]);
 

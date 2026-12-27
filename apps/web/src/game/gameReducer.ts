@@ -32,6 +32,8 @@ import {
 } from '@hidden-queen/engine';
 import { buildCoachLine } from './coachLine.js';
 import {
+  appendPremove,
+  MAX_PREMOVE_CHAIN,
   PREMOVE_CANCELLED_MESSAGE,
   PREMOVE_SET_MESSAGE,
   type Premove,
@@ -101,6 +103,7 @@ export interface ControllerState {
   readonly focusedSquare: Square;
   readonly pendingPromotion: PendingPromotion | null;
   readonly premove: Premove | null;
+  readonly premoveQueue: readonly Premove[];
   readonly premoveNotice: string | null;
   readonly drawOfferFrom: Color | null;
   readonly confirmingResign: boolean;
@@ -376,6 +379,7 @@ export function createInitialControllerState(): ControllerState {
     focusedSquare: algebraicToSquare('e2'),
     pendingPromotion: null,
     premove: null,
+    premoveQueue: [],
     premoveNotice: null,
     drawOfferFrom: null,
     confirmingResign: false,
@@ -482,6 +486,7 @@ function commitMove(
       drawOfferFrom: isNowOver ? null : state.drawOfferFrom,
       confirmingResign: isNowOver ? false : state.confirmingResign,
       premove: isNowOver ? null : state.premove,
+      premoveQueue: isNowOver ? [] : state.premoveQueue,
       clock:
         isNowOver && state.clock
           ? { ...state.clock, running: false, lastTickAt: null }
@@ -597,6 +602,7 @@ export function gameReducer(
           focusedSquare: algebraicToSquare(botWhitePick !== null ? 'e7' : 'e2'),
           pendingPromotion: null,
           premove: null,
+          premoveQueue: [],
           premoveNotice: null,
           drawOfferFrom: null,
           confirmingResign: false,
@@ -635,6 +641,7 @@ export function gameReducer(
         focusedSquare: algebraicToSquare('e2'),
         pendingPromotion: null,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         drawOfferFrom: null,
         confirmingResign: false,
@@ -657,6 +664,7 @@ export function gameReducer(
         screen: 'mode-select',
         pendingPromotion: null,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         confirmingResign: false,
         peeking: false,
@@ -856,23 +864,32 @@ export function gameReducer(
       ) {
         return state;
       }
+      if (state.premoveQueue.length >= MAX_PREMOVE_CHAIN) {
+        return state;
+      }
+      const nextQueue = appendPremove(state.premoveQueue, action.premove);
       return {
         ...state,
-        premove: action.premove,
+        premove: nextQueue[0] ?? null,
+        premoveQueue: nextQueue,
         premoveNotice: null,
         selectedSquare: null,
         pendingPromotion: null,
-        announcement: PREMOVE_SET_MESSAGE,
+        announcement:
+          nextQueue.length > 1
+            ? `${PREMOVE_SET_MESSAGE} (${nextQueue.length}/${MAX_PREMOVE_CHAIN})`
+            : PREMOVE_SET_MESSAGE,
       };
     }
 
     case 'cancel-premove':
-      if (state.premove === null) {
+      if (state.premoveQueue.length === 0 && state.premove === null) {
         return state;
       }
       return {
         ...state,
         premove: null,
+        premoveQueue: [],
         selectedSquare: null,
         announcement: PREMOVE_CANCELLED_MESSAGE,
       };
@@ -881,7 +898,12 @@ export function gameReducer(
       return { ...state, premoveNotice: null };
 
     case 'execute-premove': {
-      const pm = state.premove;
+      const queue = state.premoveQueue.length > 0
+        ? state.premoveQueue
+        : state.premove !== null
+          ? [state.premove]
+          : [];
+      const pm = queue[0] ?? null;
       if (pm === null) {
         return state;
       }
@@ -892,7 +914,7 @@ export function gameReducer(
         state.review.open ||
         !isHumanTurn(state)
       ) {
-        return { ...state, premove: null };
+        return { ...state, premove: null, premoveQueue: [] };
       }
 
       const moveInput =
@@ -917,26 +939,30 @@ export function gameReducer(
             })();
 
       if (!applied.ok) {
-        // Silent cancel: identical message & state regardless of WHY it was illegal
-        // (hidden queen self-check vs blocked vs captured). Never triggers reveal!
+        // Silent cancel of the ENTIRE remaining chain: zero visible toast, identical
+        // aria-live message regardless of WHY it was illegal. Never reveals!
         return {
           ...state,
           premove: null,
-          premoveNotice: PREMOVE_CANCELLED_MESSAGE,
+          premoveQueue: [],
+          premoveNotice: null,
           selectedSquare: null,
           pendingPromotion: null,
           announcement: PREMOVE_CANCELLED_MESSAGE,
         };
       }
 
+      const remaining = queue.slice(1);
       const prevActive = state.activeState;
       const prevBase = getBaseState(prevActive);
       const nextBase = getBaseState(applied.active);
+      const isNowOver = nextBase.status.status !== 'ongoing';
+      const nextQueue = isNowOver ? [] : remaining;
       const lastRec = nextBase.history[nextBase.history.length - 1];
       const nextClock = advanceClockOnMove(
         state.clock,
         prevBase.turn,
-        nextBase.status.status === 'ongoing',
+        !isNowOver,
         action.now,
       );
       return {
@@ -947,7 +973,8 @@ export function gameReducer(
         selectedSquare: null,
         focusedSquare: lastRec?.move.to ?? pm.to,
         pendingPromotion: null,
-        premove: null,
+        premove: nextQueue[0] ?? null,
+        premoveQueue: nextQueue,
         premoveNotice: null,
         peeking: false,
         drawOfferFrom: null,
@@ -1024,6 +1051,7 @@ export function gameReducer(
             drawOfferFrom: isNowOver ? null : state.drawOfferFrom,
             confirmingResign: isNowOver ? false : state.confirmingResign,
             premove: isNowOver ? null : state.premove,
+      premoveQueue: isNowOver ? [] : state.premoveQueue,
             clock:
               isNowOver && state.clock
                 ? { ...state.clock, running: false, lastTickAt: null }
@@ -1071,7 +1099,18 @@ export function gameReducer(
           botError: `Bot returned invalid move "${action.uci}".`,
         };
       }
-      return commitMove(state, move, action.now);
+      const afterBot = commitMove(state, move, action.now);
+      // ATOMIC: execute any queued premove in the exact same reducer transition
+      // so React renders once with zero intermediate "your turn" flicker frame.
+      if (
+        afterBot.premove !== null &&
+        !isGameFinished(afterBot) &&
+        isHumanTurn(afterBot) &&
+        !afterBot.review.open
+      ) {
+        return gameReducer(afterBot, { type: 'execute-premove', now: action.now });
+      }
+      return afterBot;
     }
 
     case 'set-focus-square':
@@ -1125,6 +1164,7 @@ export function gameReducer(
         selectedSquare: null,
         pendingPromotion: null,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         botThinking: false,
         botError: null,
@@ -1167,6 +1207,7 @@ export function gameReducer(
         selectedSquare: null,
         pendingPromotion: null,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         confirmingResign: false,
         botThinking: false,
@@ -1204,6 +1245,7 @@ export function gameReducer(
         selectedSquare: null,
         pendingPromotion: null,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         drawOfferFrom: null,
         confirmingResign: false,
@@ -1267,6 +1309,7 @@ export function gameReducer(
       return {
         ...state,
         premove: null,
+        premoveQueue: [],
         premoveNotice: null,
         review: {
           ...state.review,
@@ -1475,6 +1518,13 @@ export function toPublicSnapshot(state: ControllerState): PublicGameSnapshot {
       getBaseState(state.activeState).status.status !== 'ongoing'
         ? null
         : state.premove,
+    premoveQueue:
+      state.timeoutWinner !== null ||
+      state.setupPhase !== 'active' ||
+      state.review.open ||
+      getBaseState(state.activeState).status.status !== 'ongoing'
+        ? []
+        : state.premoveQueue,
     premoveNotice: state.premoveNotice,
     drawOfferFrom: state.drawOfferFrom,
     confirmingResign: state.confirmingResign,

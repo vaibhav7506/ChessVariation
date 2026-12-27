@@ -29,9 +29,14 @@ import { describeResult, describeRevealReason } from '../game/gameReducer.js';
 import { getLiveEvalAvailability } from '../game/liveEval.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
 import {
+  appendPremove,
+  applyOptimisticPremoveToBoard,
+  buildVirtualPremoveView,
   isPremoveAvailable,
   isPromotionPremove,
   isPseudoLegalPremove,
+  loadAskPremovePromotion,
+  MAX_PREMOVE_CHAIN,
   PREMOVE_CANCELLED_MESSAGE,
   PREMOVE_SET_MESSAGE,
   type Premove,
@@ -62,10 +67,16 @@ export function OnlineRoomView({
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null);
   const [remindMe, setRemindMe] = useState(false);
   const [peeking, setPeeking] = useState(false);
-  const [premove, setPremove] = useState<Premove | null>(null);
+  const [premoveQueue, setPremoveQueue] = useState<readonly Premove[]>([]);
   const [premoveNotice, setPremoveNotice] = useState<string | null>(null);
   const [premoveAnnouncement, setPremoveAnnouncement] = useState('');
+  const premoveQueueRef = useRef<readonly Premove[]>([]);
+  const serverConfirmedRoomRef = useRef<OnlineRoomSnapshot | null>(null);
   const awaitingPremoveRef = useRef(false);
+
+  useEffect(() => {
+    premoveQueueRef.current = premoveQueue;
+  }, [premoveQueue]);
 
   const clientRef = useRef<OnlineRoomClient | null>(null);
 
@@ -83,21 +94,65 @@ export function OnlineRoomView({
           clientRef.current = null;
         }
         setError(null);
-        setRoom(payload);
         setSelectedSq(null);
         setPendingPromo(null);
+        serverConfirmedRoomRef.current = payload;
+
         if (payload.phase !== 'playing') {
-          setPremove(null);
+          setRoom(payload);
+          premoveQueueRef.current = [];
+          setPremoveQueue([]);
           setPremoveNotice(null);
           awaitingPremoveRef.current = false;
+          return;
         }
+
+        // Optimistic same-tick online premove chain: when the opponent's move arrives
+        // and a queue is armed, pop head, apply it optimistically, keep tail armed, and
+        // send head to the authoritative server. If rejected, roll back cleanly and
+        // clear the ENTIRE remaining queue silently.
+        const currentQueue = premoveQueueRef.current;
+        const head = currentQueue[0] ?? null;
+        if (head !== null && payload.view.turn === payload.yourColor) {
+          const remaining = currentQueue.slice(1);
+          premoveQueueRef.current = remaining;
+          setPremoveQueue(remaining);
+          setPremoveNotice(null);
+          awaitingPremoveRef.current = true;
+          const optimisticBoard = applyOptimisticPremoveToBoard(payload.view.board, head);
+          setRoom({
+            ...payload,
+            view: {
+              ...payload.view,
+              board: optimisticBoard,
+              turn: payload.yourColor === 'w' ? 'b' : 'w',
+              moveCount: payload.view.moveCount + 1,
+            },
+          });
+          clientRef.current?.send({
+            type: 'make-move',
+            from: head.from,
+            to: head.to,
+            ...(head.promotion !== undefined ? { promotion: head.promotion } : {}),
+            premove: true,
+          });
+          return;
+        }
+
+        awaitingPremoveRef.current = false;
+        setRoom(payload);
       },
       onError(message) {
         if (awaitingPremoveRef.current) {
           awaitingPremoveRef.current = false;
-          setPremove(null);
-          setPremoveNotice(PREMOVE_CANCELLED_MESSAGE);
+          premoveQueueRef.current = [];
+          setPremoveQueue([]);
+          setPremoveNotice(null);
           setPremoveAnnouncement(PREMOVE_CANCELLED_MESSAGE);
+          // Flash-free rollback directly to the last server-confirmed snapshot.
+          if (serverConfirmedRoomRef.current !== null) {
+            setRoom(serverConfirmedRoomRef.current);
+          }
           return;
         }
         setError(message);
@@ -105,7 +160,8 @@ export function OnlineRoomView({
       onConnectionChange(status) {
         setConnStatus(status);
         if (status === 'disconnected') {
-          setPremove(null);
+          premoveQueueRef.current = [];
+          setPremoveQueue([]);
           awaitingPremoveRef.current = false;
         }
       },
@@ -267,21 +323,30 @@ export function OnlineRoomView({
       pendingPromo={pendingPromo}
       remindMe={remindMe}
       peeking={peeking}
-      premove={premove}
+      premove={premoveQueue[0] ?? null}
+      premoveQueue={premoveQueue}
       premoveNotice={premoveNotice}
       premoveAnnouncement={premoveAnnouncement}
       onSetPremove={(pm) => {
-        setPremove(pm);
+        const next = appendPremove(premoveQueueRef.current, pm);
+        premoveQueueRef.current = next;
+        setPremoveQueue(next);
         setPremoveNotice(null);
-        setPremoveAnnouncement(PREMOVE_SET_MESSAGE);
+        setPremoveAnnouncement(
+          next.length > 1
+            ? `${PREMOVE_SET_MESSAGE} (${next.length}/${MAX_PREMOVE_CHAIN})`
+            : PREMOVE_SET_MESSAGE,
+        );
       }}
       onCancelPremove={() => {
-        setPremove(null);
+        premoveQueueRef.current = [];
+        setPremoveQueue([]);
         setPremoveAnnouncement(PREMOVE_CANCELLED_MESSAGE);
       }}
       onSendPremove={(pm) => {
         awaitingPremoveRef.current = true;
-        setPremove(null);
+        premoveQueueRef.current = [];
+        setPremoveQueue([]);
         getClient().send({
           type: 'make-move',
           from: pm.from,
@@ -301,14 +366,16 @@ export function OnlineRoomView({
       onSetPeeking={setPeeking}
       onSend={(msg) => {
         if (msg.type === 'resign' || msg.type === 'accept-draw') {
-          setPremove(null);
+          premoveQueueRef.current = [];
+          setPremoveQueue([]);
           setPremoveNotice(null);
           awaitingPremoveRef.current = false;
         }
         getClient().send(msg);
       }}
       onExit={() => {
-        setPremove(null);
+        premoveQueueRef.current = [];
+        setPremoveQueue([]);
         setPremoveNotice(null);
         awaitingPremoveRef.current = false;
         getClient().close();
@@ -329,6 +396,7 @@ interface ActiveOnlineRoomProps {
   readonly remindMe: boolean;
   readonly peeking: boolean;
   readonly premove: Premove | null;
+  readonly premoveQueue: readonly Premove[];
   readonly premoveNotice: string | null;
   readonly premoveAnnouncement: string;
   readonly onSetPremove: (pm: Premove) => void;
@@ -345,7 +413,16 @@ interface ActiveOnlineRoomProps {
 }
 
 function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
-  const { room, selectedSq, selectedSetupPiece, pendingPromo, remindMe, peeking, premove } = props;
+  const {
+    room,
+    selectedSq,
+    selectedSetupPiece,
+    pendingPromo,
+    remindMe,
+    peeking,
+    premove,
+    premoveQueue,
+  } = props;
   const flipped = room.yourColor === 'b';
   const myTurn = room.phase === 'playing' && room.view.turn === room.yourColor;
   const oppColor = room.yourColor === 'w' ? 'b' : 'w';
@@ -409,22 +486,9 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
       ? premovePromo
       : null;
 
-  // Send queued online premove ~100ms after the opponent's move arrives.
-  // Uses propsRef so unrelated re-renders (e.g. disconnect countdown ticks)
-  // NEVER reset the 100ms execution timer.
-  useEffect(() => {
-    if (!myTurn || premove === null) {
-      return;
-    }
-    const id = window.setTimeout(() => {
-      propsRef.current.onSendPremove(premove);
-    }, 100);
-    return () => {
-      window.clearTimeout(id);
-    };
-  }, [myTurn, premove, room.view.moveCount]);
+  // Online premoves now execute optimistically inside `onRoomState` (zero 100ms delay).
 
-  // Cancel queued online premove on Escape.
+  // Cancel queued online premove on Escape or right-click anywhere.
   useEffect(() => {
     if (!canPremove || (premove === null && premovePick === null && premovePromo === null)) {
       return;
@@ -439,16 +503,53 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
         }
       }
     };
+    const onContextMenu = (e: MouseEvent) => {
+      if (premove !== null) {
+        e.preventDefault();
+        setPremovePick(null);
+        setPremovePromo(null);
+        propsRef.current.onCancelPremove();
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('contextmenu', onContextMenu);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('contextmenu', onContextMenu);
     };
   }, [canPremove, premove, premovePick, premovePromo]);
 
+  // Virtual view with earlier queued own premoves applied (zero opponent hidden info).
+  const virtualOnlineView = useMemo(
+    () =>
+      premoveQueue.length > 0
+        ? buildVirtualPremoveView(room.view, premoveQueue, room.yourColor)
+        : room.view,
+    [premoveQueue, room.view, room.yourColor],
+  );
+
   // Drag-to-move & drag-to-premove (with mid-drag ply race guard & synthetic-click guard).
-  const dragCtxRef = useRef({ room, myTurn, canPremove, flipped, pendingPromo, activePremovePromo });
+  const dragCtxRef = useRef({
+    room,
+    virtualOnlineView,
+    premoveQueue,
+    myTurn,
+    canPremove,
+    flipped,
+    pendingPromo,
+    activePremovePromo,
+  });
   useEffect(() => {
-    dragCtxRef.current = { room, myTurn, canPremove, flipped, pendingPromo, activePremovePromo };
+    dragCtxRef.current = {
+      room,
+      virtualOnlineView,
+      premoveQueue,
+      myTurn,
+      canPremove,
+      flipped,
+      pendingPromo,
+      activePremovePromo,
+    };
   });
 
   useEffect(() => {
@@ -467,11 +568,8 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
     const onUp = (e: globalThis.PointerEvent) => {
       if (e.pointerId !== onlineDrag.pointerId) return;
       const ctx = dragCtxRef.current;
-      if (
-        onlineDrag.moved &&
-        onlineDrag.ply === ctx.room.view.moveCount &&
-        onlineGridRef.current !== null
-      ) {
+      // Drag SURVIVES turn boundaries across opponent moves.
+      if (onlineDrag.moved && onlineGridRef.current !== null) {
         const rect = onlineGridRef.current.getBoundingClientRect();
         let dropSquare: Square | null = null;
         if (
@@ -487,20 +585,25 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
           const to = makeSquare(ctx.flipped ? 7 - col : col, ctx.flipped ? row : 7 - row);
           dropSquare = to;
           if (to !== onlineDrag.from) {
-            if (onlineDrag.isPremoveDrag && ctx.canPremove) {
+            if (ctx.canPremove) {
               if (
-                isPseudoLegalPremove(ctx.room.view, ctx.room.yourColor, onlineDrag.from, to, {
+                ctx.premoveQueue.length < MAX_PREMOVE_CHAIN &&
+                isPseudoLegalPremove(ctx.virtualOnlineView, ctx.room.yourColor, onlineDrag.from, to, {
                   allowOwnTarget: true,
                 })
               ) {
                 setPremovePick(null);
-                if (isPromotionPremove(ctx.room.view, ctx.room.yourColor, onlineDrag.from, to)) {
-                  setPremovePromo({ from: onlineDrag.from, to, ply: ctx.room.view.moveCount });
+                if (isPromotionPremove(ctx.virtualOnlineView, ctx.room.yourColor, onlineDrag.from, to)) {
+                  if (loadAskPremovePromotion()) {
+                    setPremovePromo({ from: onlineDrag.from, to, ply: ctx.room.view.moveCount });
+                  } else {
+                    propsRef.current.onSetPremove({ from: onlineDrag.from, to, promotion: 'q' });
+                  }
                 } else {
                   propsRef.current.onSetPremove({ from: onlineDrag.from, to });
                 }
               }
-            } else if (!onlineDrag.isPremoveDrag && ctx.myTurn) {
+            } else if (ctx.myTurn) {
               const matching = ctx.room.legalMoves.filter(
                 (m) => m.from === onlineDrag.from && m.to === to,
               );
@@ -546,9 +649,14 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
     if (e.button !== 0 || pendingPromo !== null || activePremovePromo !== null) {
       return;
     }
-    const piece = room.view.board[sq];
+    const piece = virtualOnlineView.board[sq];
     if (piece === null || piece === undefined || piece.color !== room.yourColor) {
       return;
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore in jsdom / unsupported environments.
     }
     if (canPremove) {
       setOnlineDrag({
@@ -655,20 +763,32 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
           }
           return;
         }
-        if (piece?.color === room.yourColor) {
-          setPremovePick({ square: sq, ply: room.view.moveCount });
+        if (
+          piece?.color === room.yourColor &&
+          !isPseudoLegalPremove(virtualOnlineView, room.yourColor, activePremoveOrigin, sq)
+        ) {
+          if (premoveQueue.length < MAX_PREMOVE_CHAIN) {
+            setPremovePick({ square: sq, ply: room.view.moveCount });
+          }
           return;
         }
-        if (isPseudoLegalPremove(room.view, room.yourColor, activePremoveOrigin, sq)) {
+        if (
+          premoveQueue.length < MAX_PREMOVE_CHAIN &&
+          isPseudoLegalPremove(virtualOnlineView, room.yourColor, activePremoveOrigin, sq)
+        ) {
           setPremovePick(null);
-          if (isPromotionPremove(room.view, room.yourColor, activePremoveOrigin, sq)) {
-            setPremovePromo({ from: activePremoveOrigin, to: sq, ply: room.view.moveCount });
+          if (isPromotionPremove(virtualOnlineView, room.yourColor, activePremoveOrigin, sq)) {
+            if (loadAskPremovePromotion()) {
+              setPremovePromo({ from: activePremoveOrigin, to: sq, ply: room.view.moveCount });
+            } else {
+              props.onSetPremove({ from: activePremoveOrigin, to: sq, promotion: 'q' });
+            }
           } else {
             props.onSetPremove({ from: activePremoveOrigin, to: sq });
           }
         } else {
           setPremovePick(null);
-          if (premove !== null) props.onCancelPremove();
+          if (premoveQueue.length > 0) props.onCancelPremove();
         }
       }
       return;
@@ -748,10 +868,17 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
                 : canPremove
                   ? activePremoveOrigin === sq
                   : selectedSq === sq;
-              const isPremoveSq =
-                canPremove &&
-                premove !== null &&
-                (premove.from === sq || premove.to === sq);
+              let premoveStep = 0;
+              let premoveDestStep = 0;
+              if (canPremove && premoveQueue.length > 0) {
+                for (let pi = 0; pi < premoveQueue.length; pi++) {
+                  const qm = premoveQueue[pi];
+                  if (qm === undefined) continue;
+                  if (qm.from === sq || qm.to === sq) premoveStep = pi + 1;
+                  if (qm.to === sq) premoveDestStep = pi + 1;
+                }
+              }
+              const isPremoveSq = premoveStep > 0;
               const isPickable =
                 isPicking && piece?.color === room.yourColor && piece.role === 'p';
               const isPeek = peekPieceId !== null && piece?.id === peekPieceId;
@@ -761,7 +888,10 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               const col = idx % 8;
               const classes = ['square'];
               if (isDark) classes.push('square--dark');
-              if (isPremoveSq) classes.push('square--premove');
+              if (isPremoveSq) {
+                classes.push('square--premove');
+                if (premoveStep >= 2) classes.push(`square--premove-${Math.min(3, premoveStep)}`);
+              }
               if (isSel) classes.push('square--selected');
               if (isPickable) classes.push('square--pickable');
               if (isPeek) classes.push('square--peek');
@@ -808,6 +938,11 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
                     />
                   )}
                   {isTarget && !isCap && <span className="legal-dot" aria-hidden="true" />}
+                  {premoveDestStep > 0 && premoveQueue.length > 1 && (
+                    <span className="premove-step-badge" aria-hidden="true">
+                      {premoveDestStep}
+                    </span>
+                  )}
                   {isCap && <span className="legal-ring" aria-hidden="true" />}
                 </button>
               );
@@ -963,11 +1098,7 @@ function ActiveOnlineRoom(props: ActiveOnlineRoomProps) {
               {props.error}
             </p>
           )}
-          {props.premoveNotice !== null && (
-            <p className="premove-notice" role="status" aria-live="polite">
-              {props.premoveNotice}
-            </p>
-          )}
+          {/* Silent clear on cancel: aria-live only, zero visible toast */}
           <div className="sr-only" aria-live="polite" aria-atomic="true">
             {props.premoveAnnouncement}
           </div>

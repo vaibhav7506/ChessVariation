@@ -63,6 +63,10 @@ export function GameControls() {
     showEval,
     toggleShowEval,
     liveEvalAvailability,
+    askPremovePromo,
+    toggleAskPremovePromo,
+    showPremoveArrow,
+    toggleShowPremoveArrow,
     soundEnabled,
     toggleSound,
     soundVolume,
@@ -224,6 +228,27 @@ export function GameControls() {
               {liveEvalAvailability.reason}
             </p>
           )}
+        </div>
+      )}
+
+      {snapshot.opponentType === 'bot' && isActive && !isFinished && (
+        <div className="premove-prefs">
+          <label className="remind-toggle">
+            <input
+              type="checkbox"
+              checked={askPremovePromo}
+              onChange={toggleAskPremovePromo}
+            />
+            <span>Ask when premoving a promotion</span>
+          </label>
+          <label className="remind-toggle">
+            <input
+              type="checkbox"
+              checked={showPremoveArrow}
+              onChange={toggleShowPremoveArrow}
+            />
+            <span>Show premove arrow</span>
+          </label>
         </div>
       )}
 

@@ -289,6 +289,60 @@ describe('RoomManager authoritative server', () => {
     }
   });
 
+  it('prevents a 3-premove chain from probing a Hidden Queen faster than once per opponent move', () => {
+    const manager = new RoomManager();
+    const created = manager.createRoom('w', 'hidden-queen');
+    const code = created.roomCode;
+    if (code === undefined) throw new Error('missing roomCode');
+    manager.joinRoom('b', code);
+    manager.pickSecretPawn('w', asPieceId('w-p-e2'));
+    manager.pickSecretPawn('b', asPieceId('b-p-d7'));
+
+    // 1. e4 e5  2. d4 -> Black faces White's hidden queen behind e5.
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('e2'), to: algebraicToSquare('e4') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('b', { from: algebraicToSquare('e7'), to: algebraicToSquare('e5') }).ok,
+    ).toBe(true);
+    expect(
+      manager.makeMove('w', { from: algebraicToSquare('d2'), to: algebraicToSquare('d4') }).ok,
+    ).toBe(true);
+
+    // Chain attempt #1 on this opponent move: silently cancelled, NO reveal.
+    const chain1 = manager.makeMove('b', {
+      from: algebraicToSquare('e5'),
+      to: algebraicToSquare('d4'),
+      premove: true,
+    });
+    expect(chain1.ok).toBe(false);
+    expect(chain1.envelopes[0]?.message).toMatchObject({
+      type: 'error',
+      code: 'PREMOVE_CANCELLED',
+    });
+
+    // Chain attempt #2 in the SAME turn (trying to probe multiple squares at once):
+    // falls back to normal reject + public reveal!
+    const chain2SameTurn = manager.makeMove('b', {
+      from: algebraicToSquare('e5'),
+      to: algebraicToSquare('d4'),
+      premove: true,
+    });
+    expect(chain2SameTurn.ok).toBe(false);
+    const errEnv = chain2SameTurn.envelopes.find((e) => e.message.type === 'error');
+    expect(errEnv?.message).toMatchObject({
+      type: 'error',
+      code: 'HIDDEN_QUEEN_CHECK',
+    });
+    const revealedState = chain2SameTurn.envelopes.find(
+      (e) => e.connectionId === 'b' && e.message.type === 'room-state',
+    );
+    expect(revealedState?.message.type).toBe('room-state');
+    if (revealedState?.message.type === 'room-state') {
+      expect(revealedState.message.payload.view.publicVariantState?.revealed.w).toBe(true);
+    }
+  });
+
   it('finishes online Hidden Queen room on safety-net checkmate and exposes postGameSecrets + terminalSecretGuard', () => {
     const manager = new RoomManager();
     const created = manager.createRoom('w', 'hidden-queen');

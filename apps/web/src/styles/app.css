@@ -981,24 +981,70 @@ select {
 }
 
 .square--premove {
-  background: #c7d4ea;
-  box-shadow: inset 0 0 0 2.5px #3b5998;
+  background: var(--hq-premove-light);
+  box-shadow: inset 0 0 0 2.5px var(--premove);
 }
 
 .square--dark.square--premove {
-  background: #536b92;
-  box-shadow: inset 0 0 0 2.5px #9db6e2;
+  background: var(--hq-premove-dark);
+  box-shadow: inset 0 0 0 2.5px var(--premove);
 }
 
-.premove-notice {
-  padding: 0.4rem 0.7rem;
-  border: 1px solid var(--hq-border-strong);
-  border-left: 3px solid #3b5998;
-  border-radius: var(--hq-radius-sm);
-  background: var(--hq-surface-well);
-  color: var(--hq-text);
-  font-size: var(--hq-text-xs);
-  font-weight: 600;
+.square--premove-2 {
+  opacity: 0.94;
+  box-shadow: inset 0 0 0 2.5px var(--premove), inset 0 0 0 5px rgba(255, 255, 255, 0.22);
+}
+
+.square--premove-3 {
+  opacity: 0.9;
+  box-shadow: inset 0 0 0 2px dashed var(--premove);
+}
+
+.premove-step-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--premove);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.target-dot--premove {
+  width: 24%;
+  height: 24%;
+  border-radius: 50%;
+  background: var(--hq-premove-dot);
+  pointer-events: none;
+}
+
+.square--dark .target-dot--premove {
+  background: var(--hq-premove-dot-dark);
+}
+
+.board-grid {
+  touch-action: none;
+}
+
+.premove-arrow-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.piece-slot--premove-slide {
+  animation: hq-piece-slide 150ms var(--hq-ease-piece) 90ms both;
 }
 
 .square--secret-review {

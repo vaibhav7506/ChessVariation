@@ -402,7 +402,7 @@ export function Board3D({
   replayTrigger,
   onFallbackTo2D,
 }: Board3DProps) {
-  const { snapshot, dispatch, sandbox, playSandboxMove } = useGame();
+  const { snapshot, dispatch, askPremovePromo, sandbox, playSandboxMove } = useGame();
   const {
     view,
     opponentType,
@@ -683,7 +683,14 @@ export function Board3D({
     if (isPseudoLegalPremove(view, humanColor, origin, sq)) {
       setPremovePick(null);
       if (isPromotionPremove(view, humanColor, origin, sq)) {
-        setPremovePromo({ from: origin, to: sq, ply: view.moveCount });
+        if (askPremovePromo) {
+          setPremovePromo({ from: origin, to: sq, ply: view.moveCount });
+        } else {
+          dispatch({
+            type: 'set-premove',
+            premove: { from: origin, to: sq, promotion: 'q' },
+          });
+        }
       } else {
         dispatch({ type: 'set-premove', premove: { from: origin, to: sq } });
       }
@@ -735,7 +742,14 @@ export function Board3D({
         if (isPseudoLegalPremove(view, humanColor, from, to, { allowOwnTarget: true })) {
           setPremovePick(null);
           if (isPromotionPremove(view, humanColor, from, to)) {
-            setPremovePromo({ from, to, ply: view.moveCount });
+            if (askPremovePromo) {
+              setPremovePromo({ from, to, ply: view.moveCount });
+            } else {
+              dispatch({
+                type: 'set-premove',
+                premove: { from, to, promotion: 'q' },
+              });
+            }
           } else {
             dispatch({ type: 'set-premove', premove: { from, to } });
           }

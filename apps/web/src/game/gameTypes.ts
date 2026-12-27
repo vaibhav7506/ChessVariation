@@ -106,6 +106,7 @@ export interface PublicGameSnapshot {
   readonly focusedSquare: Square;
   readonly pendingPromotion: PendingPromotion | null;
   readonly premove: Premove | null;
+  readonly premoveQueue: readonly Premove[];
   readonly premoveNotice: string | null;
   readonly drawOfferFrom: Color | null;
   readonly confirmingResign: boolean;

@@ -44,6 +44,11 @@
   --hq-dot-dark: rgba(250, 249, 246, 0.42);
   --hq-cap-ring: rgba(24, 26, 29, 0.34);
   --hq-cap-ring-dark: rgba(250, 249, 246, 0.5);
+  --premove: #2f5597;
+  --hq-premove-light: #cddaf0;
+  --hq-premove-dark: #4f6c9e;
+  --hq-premove-dot: rgba(47, 85, 151, 0.34);
+  --hq-premove-dot-dark: rgba(214, 228, 252, 0.42);
 
   /* Piece set tokens (consumed by PieceSprite currentColor + CSS custom props) */
   --hq-brass: #b08535;
@@ -131,6 +136,11 @@
   --hq-dot-dark: rgba(251, 246, 238, 0.48);
   --hq-cap-ring: rgba(48, 34, 22, 0.38);
   --hq-cap-ring-dark: rgba(251, 246, 238, 0.56);
+  --premove: #315a8a;
+  --hq-premove-light: #cedaed;
+  --hq-premove-dark: #546e8f;
+  --hq-premove-dot: rgba(49, 90, 138, 0.34);
+  --hq-premove-dot-dark: rgba(220, 232, 247, 0.42);
 }
 
 /* Obsidian Slate — refined dark mode */
@@ -174,6 +184,11 @@
   --hq-dot-dark: rgba(238, 241, 244, 0.34);
   --hq-cap-ring: rgba(238, 241, 244, 0.44);
   --hq-cap-ring-dark: rgba(238, 241, 244, 0.44);
+  --premove: #7ea8e8;
+  --hq-premove-light: #355078;
+  --hq-premove-dark: #253854;
+  --hq-premove-dot: rgba(126, 168, 232, 0.38);
+  --hq-premove-dot-dark: rgba(154, 192, 248, 0.36);
 
   /* Crisp muted-light rim on Black pieces so they pop on dark squares */
   --hq-brass: #cfa452;
@@ -218,6 +233,11 @@
   --hq-selected-light: #f5d867;
   --hq-selected-dark: #a68200;
   --hq-selected-ring: #000000;
+  --premove: #0037da;
+  --hq-premove-light: #b8d0ff;
+  --hq-premove-dark: #1d448f;
+  --hq-premove-dot: rgba(0, 55, 218, 0.42);
+  --hq-premove-dot-dark: rgba(210, 226, 255, 0.62);
   --hq-brass: #9e6f14;
   --hq-piece-white-fill: #ffffff;
   --hq-piece-white-stroke: #000000;

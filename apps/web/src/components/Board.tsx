@@ -25,9 +25,12 @@ import { useGame } from '../game/GameContext.js';
 import { getPostGameSecretSquaresAtPly } from '../game/hqReviewNotes.js';
 import { ROLE_NAME } from '../game/pieceLabels.js';
 import {
+  buildVirtualPremoveView,
+  getPremoveTargets,
   isPremoveAvailable,
   isPromotionPremove,
   isPseudoLegalPremove,
+  MAX_PREMOVE_CHAIN,
 } from '../game/premove.js';
 import { CLASS_BADGE_SYMBOL, CLASS_COLOR } from '../game/reviewMeta.js';
 import { ChessPiece } from './PieceSprite.js';
@@ -49,7 +52,14 @@ interface DragState {
 const DRAG_THRESHOLD_PX = 6;
 
 export function Board() {
-  const { snapshot, dispatch, sandbox, playSandboxMove } = useGame();
+  const {
+    snapshot,
+    dispatch,
+    askPremovePromo,
+    showPremoveArrow,
+    sandbox,
+    playSandboxMove,
+  } = useGame();
   const {
     view,
     opponentType,
@@ -65,6 +75,7 @@ export function Board() {
     flipped,
     pendingPromotion,
     premove,
+    premoveQueue,
     timeoutWinner,
     review,
   } = snapshot;
@@ -75,6 +86,8 @@ export function Board() {
   const justDraggedTimerRef = useRef<number | null>(null);
   const dragContextRef = useRef<{
     view: typeof view;
+    virtualView: typeof view;
+    premoveQueue: typeof premoveQueue;
     canPremove: boolean;
     humanColor: typeof humanColor;
     effectiveFlipped: boolean;
@@ -149,6 +162,15 @@ export function Board() {
     canPremove && premovePromo !== null && premovePromo.ply === view.moveCount
       ? premovePromo
       : null;
+
+  // Virtual position with earlier queued own premoves applied (zero opponent hidden info).
+  const virtualView = useMemo(
+    () =>
+      canPremove && premoveQueue.length > 0
+        ? buildVirtualPremoveView(view, premoveQueue, humanColor)
+        : view,
+    [canPremove, humanColor, premoveQueue, view],
+  );
 
   // Post-game review ONLY: subtly outline both known secret pawns/queens at the displayed ply.
   const secretPlyLimit =
@@ -297,23 +319,6 @@ export function Board() {
     () => (showPreMoveBoard ? parseUciArrow(reviewMove.bestMoveUci) : null),
     [parseUciArrow, reviewMove, showPreMoveBoard],
   );
-  const premoveArrow = useMemo(() => {
-    if (!canPremove || premove === null) {
-      return null;
-    }
-    return {
-      fromSq: premove.from,
-      toSq: premove.to,
-      from: {
-        col: effectiveFlipped ? 7 - fileOf(premove.from) : fileOf(premove.from),
-        row: effectiveFlipped ? rankOf(premove.from) : 7 - rankOf(premove.from),
-      },
-      to: {
-        col: effectiveFlipped ? 7 - fileOf(premove.to) : fileOf(premove.to),
-        row: effectiveFlipped ? rankOf(premove.to) : 7 - rankOf(premove.to),
-      },
-    };
-  }, [canPremove, effectiveFlipped, premove]);
 
   // Target squares for currently selected piece (or dragged piece).
   const activeOrigin =
@@ -333,6 +338,14 @@ export function Board() {
       }
       return map;
     }
+    if (canPremove) {
+      if (activeOrigin === null || premoveQueue.length >= MAX_PREMOVE_CHAIN) return map;
+      const pmTargets = getPremoveTargets(virtualView, humanColor, activeOrigin);
+      for (const sq of pmTargets) {
+        map.set(sq, false);
+      }
+      return map;
+    }
     if (activeOrigin === null || !isActivePlay) {
       return map;
     }
@@ -342,7 +355,7 @@ export function Board() {
       }
     }
     return map;
-  }, [activeOrigin, isActivePlay, legalMoves, sandbox]);
+  }, [activeOrigin, canPremove, humanColor, isActivePlay, legalMoves, premoveQueue.length, sandbox, virtualView]);
 
   const checkKingSquare = useMemo<Square | null>(() => {
     if (!view.inCheck) {
@@ -373,11 +386,30 @@ export function Board() {
   useEffect(() => {
     dragContextRef.current = {
       view,
+      virtualView,
+      premoveQueue,
       canPremove,
       humanColor,
       effectiveFlipped,
     };
   });
+
+  // Global right-click cancels any queued premove from anywhere on screen.
+  useEffect(() => {
+    if (!canPremove || premove === null) {
+      return;
+    }
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      setPremovePick(null);
+      setPremovePromo(null);
+      dispatch({ type: 'cancel-premove' });
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      window.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, [canPremove, dispatch, premove]);
 
   useEffect(() => {
     if (drag === null) {
@@ -403,7 +435,9 @@ export function Board() {
         return;
       }
       const ctx = dragContextRef.current;
-      if (drag.moved && ctx !== null && drag.ply === ctx.view.moveCount && gridRef.current !== null) {
+      // Drag SURVIVES turn boundaries: if the opponent moved mid-drag, play
+      // the drop as a live move if it's now our turn, otherwise queue as premove!
+      if (drag.moved && ctx !== null && gridRef.current !== null) {
         const rect = gridRef.current.getBoundingClientRect();
         let dropSquare: Square | null = null;
         if (
@@ -427,20 +461,28 @@ export function Board() {
           const to = makeSquare(file, rank);
           dropSquare = to;
           if (to !== drag.from) {
-            if (drag.isPremoveDrag && ctx.canPremove) {
+            if (ctx.canPremove) {
               if (
-                isPseudoLegalPremove(ctx.view, ctx.humanColor, drag.from, to, {
+                ctx.premoveQueue.length < MAX_PREMOVE_CHAIN &&
+                isPseudoLegalPremove(ctx.virtualView, ctx.humanColor, drag.from, to, {
                   allowOwnTarget: true,
                 })
               ) {
                 setPremovePick(null);
-                if (isPromotionPremove(ctx.view, ctx.humanColor, drag.from, to)) {
-                  setPremovePromo({ from: drag.from, to, ply: ctx.view.moveCount });
+                if (isPromotionPremove(ctx.virtualView, ctx.humanColor, drag.from, to)) {
+                  if (askPremovePromo) {
+                    setPremovePromo({ from: drag.from, to, ply: ctx.view.moveCount });
+                  } else {
+                    dispatch({
+                      type: 'set-premove',
+                      premove: { from: drag.from, to, promotion: 'q' },
+                    });
+                  }
                 } else {
                   dispatch({ type: 'set-premove', premove: { from: drag.from, to } });
                 }
               }
-            } else if (!drag.isPremoveDrag) {
+            } else if (ctx.view.turn === ctx.humanColor || !drag.isPremoveDrag) {
               setDroppedMove({ from: drag.from, to, ply: ctx.view.moveCount + 1 });
               dispatch({ type: 'attempt-move', from: drag.from, to, now: Date.now() });
             }
@@ -468,7 +510,7 @@ export function Board() {
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
     };
-  }, [dispatch, drag]);
+  }, [askPremovePromo, dispatch, drag]);
 
   const handlePointerDown = (
     event: PointerEvent<HTMLButtonElement>,
@@ -477,9 +519,14 @@ export function Board() {
     if (event.button !== 0 || !isActivePlay || pendingPromotion !== null || activePremovePromo !== null) {
       return;
     }
-    const piece = view.board[sq];
+    const piece = virtualView.board[sq];
     if (piece === null || piece === undefined) {
       return;
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore in jsdom / unsupported environments.
     }
     if (canPremove && piece.color === humanColor) {
       setDrag({
@@ -517,40 +564,52 @@ export function Board() {
     if (!canPremove || activePremovePromo !== null) {
       return;
     }
-    const piece = view.board[sq];
+    const piece = virtualView.board[sq];
     if (activePremoveOrigin === null) {
       if (piece?.color === humanColor) {
-        if (premove !== null && premove.from === sq) {
+        if (premoveQueue.some((p) => p.from === sq)) {
           dispatch({ type: 'cancel-premove' });
-        } else {
+        } else if (premoveQueue.length < MAX_PREMOVE_CHAIN) {
           setPremovePick({ square: sq, ply: view.moveCount });
         }
-      } else if (premove !== null) {
+      } else if (premoveQueue.length > 0) {
         dispatch({ type: 'cancel-premove' });
       }
       return;
     }
     if (activePremoveOrigin === sq) {
       setPremovePick(null);
-      if (premove !== null && premove.from === sq) {
+      if (premoveQueue.some((p) => p.from === sq)) {
         dispatch({ type: 'cancel-premove' });
       }
       return;
     }
-    if (piece?.color === humanColor) {
-      setPremovePick({ square: sq, ply: view.moveCount });
+    if (piece?.color === humanColor && !isPseudoLegalPremove(virtualView, humanColor, activePremoveOrigin, sq)) {
+      if (premoveQueue.length < MAX_PREMOVE_CHAIN) {
+        setPremovePick({ square: sq, ply: view.moveCount });
+      }
       return;
     }
-    if (isPseudoLegalPremove(view, humanColor, activePremoveOrigin, sq)) {
+    if (
+      premoveQueue.length < MAX_PREMOVE_CHAIN &&
+      isPseudoLegalPremove(virtualView, humanColor, activePremoveOrigin, sq)
+    ) {
       setPremovePick(null);
-      if (isPromotionPremove(view, humanColor, activePremoveOrigin, sq)) {
-        setPremovePromo({ from: activePremoveOrigin, to: sq, ply: view.moveCount });
+      if (isPromotionPremove(virtualView, humanColor, activePremoveOrigin, sq)) {
+        if (askPremovePromo) {
+          setPremovePromo({ from: activePremoveOrigin, to: sq, ply: view.moveCount });
+        } else {
+          dispatch({
+            type: 'set-premove',
+            premove: { from: activePremoveOrigin, to: sq, promotion: 'q' },
+          });
+        }
       } else {
         dispatch({ type: 'set-premove', premove: { from: activePremoveOrigin, to: sq } });
       }
     } else {
       setPremovePick(null);
-      if (premove !== null) {
+      if (premoveQueue.length > 0) {
         dispatch({ type: 'cancel-premove' });
       }
     }
@@ -635,10 +694,21 @@ export function Board() {
               : canPremove
                 ? activePremoveOrigin === sq
                 : selectedSquare === sq;
-          const isPremoveSq =
-            canPremove &&
-            premove !== null &&
-            (premove.from === sq || premove.to === sq);
+          let premoveStep = 0;
+          let premoveDestStep = 0;
+          if (canPremove && premoveQueue.length > 0) {
+            for (let pi = 0; pi < premoveQueue.length; pi++) {
+              const qm = premoveQueue[pi];
+              if (qm === undefined) continue;
+              if (qm.from === sq || qm.to === sq) {
+                premoveStep = pi + 1;
+              }
+              if (qm.to === sq) {
+                premoveDestStep = pi + 1;
+              }
+            }
+          }
+          const isPremoveSq = premoveStep > 0;
           const isSelectablePawn =
             isPicking && piece?.color === pickerColor && piece.role === 'p';
           const isPeekHighlight =
@@ -670,7 +740,12 @@ export function Board() {
           const classes = ['square'];
           if (isDark) classes.push('square--dark');
           if (isLastMove) classes.push('square--last');
-          if (isPremoveSq) classes.push('square--premove');
+          if (isPremoveSq) {
+            classes.push('square--premove');
+            if (premoveStep >= 2) {
+              classes.push(`square--premove-${Math.min(3, premoveStep)}`);
+            }
+          }
           if (isSelected) classes.push('square--selected');
           if (isSelectablePawn) classes.push('square--pickable');
           if (isPeekHighlight) classes.push('square--peek');
@@ -803,13 +878,67 @@ export function Board() {
                 <span className="reveal-ring" aria-hidden="true" />
               )}
               {isTarget && !isCaptureTarget && (
-                <span className="legal-dot" aria-hidden="true" />
+                <span
+                  className={canPremove ? 'target-dot--premove' : 'legal-dot'}
+                  aria-hidden="true"
+                />
               )}
               {isCaptureTarget && <span className="legal-ring" aria-hidden="true" />}
+              {premoveDestStep > 0 && premoveQueue.length > 1 && (
+                <span
+                  className="premove-step-badge"
+                  aria-hidden="true"
+                  data-testid={`premove-step-${premoveDestStep}`}
+                >
+                  {premoveDestStep}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+
+      {showPremoveArrow && canPremove && premoveQueue.length > 0 && (
+        <svg
+          className="premove-arrow-layer"
+          viewBox="0 0 8 8"
+          aria-hidden="true"
+          data-testid="premove-arrow"
+        >
+          <defs>
+            <marker
+              id="hq-premove-arrow-head"
+              markerWidth="3"
+              markerHeight="3"
+              refX="2.1"
+              refY="1.5"
+              orient="auto"
+            >
+              <polygon points="0 0, 3 1.5, 0 3" fill="var(--premove)" />
+            </marker>
+          </defs>
+          {premoveQueue.map((pm, idx) => {
+            const fCol = effectiveFlipped ? 7 - fileOf(pm.from) : fileOf(pm.from);
+            const fRow = effectiveFlipped ? rankOf(pm.from) : 7 - rankOf(pm.from);
+            const tCol = effectiveFlipped ? 7 - fileOf(pm.to) : fileOf(pm.to);
+            const tRow = effectiveFlipped ? rankOf(pm.to) : 7 - rankOf(pm.to);
+            return (
+              <line
+                key={`${idx}-${pm.from}-${pm.to}`}
+                x1={fCol + 0.5}
+                y1={fRow + 0.5}
+                x2={tCol + 0.5}
+                y2={tRow + 0.5}
+                stroke="var(--premove)"
+                strokeOpacity={Math.max(0.45, 0.85 - idx * 0.16)}
+                strokeWidth="0.16"
+                strokeLinecap="round"
+                markerEnd="url(#hq-premove-arrow-head)"
+              />
+            );
+          })}
+        </svg>
+      )}
 
       {sandbox === null && reviewMove !== null && (playedArrow !== null || bestMoveArrow !== null) && (() => {
         const playedColor = CLASS_COLOR[reviewMove.classification];
@@ -906,39 +1035,6 @@ export function Board() {
           </svg>
         );
       })()}
-
-      {premoveArrow !== null && (
-        <svg
-          className="board-arrow-layer"
-          viewBox="0 0 8 8"
-          aria-hidden="true"
-        >
-          <defs>
-            <marker
-              id="hq-premove-arrow-head"
-              markerWidth="3"
-              markerHeight="3"
-              refX="2.1"
-              refY="1.5"
-              orient="auto"
-            >
-              <polygon points="0 0, 3 1.5, 0 3" fill="#3b5998" />
-            </marker>
-          </defs>
-          <line
-            x1={premoveArrow.from.col + 0.5}
-            y1={premoveArrow.from.row + 0.5}
-            x2={premoveArrow.to.col + 0.5}
-            y2={premoveArrow.to.row + 0.5}
-            data-arrow-kind="premove"
-            stroke="#3b5998"
-            strokeOpacity="0.82"
-            strokeWidth="0.14"
-            strokeLinecap="round"
-            markerEnd="url(#hq-premove-arrow-head)"
-          />
-        </svg>
-      )}
 
       {drag?.moved === true && (
         <div
