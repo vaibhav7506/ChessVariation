@@ -183,7 +183,7 @@ Because **`VITE_SERVER_URL` is a build-time Vite variable**, after deploying the
 |---|---|---|---|
 | Piece set (`PieceSprite.tsx`) | Original (repo license) | `apps/web` | Authored from scratch using geometric SVG primitives (`currentColor` + CSS tokens). Zero third-party obligations. |
 | Custom search engine | Original (repo license) | `packages/engine` | Stockfish WASM (`stockfish@19.0.2`, **`GPL-3.0`**) was evaluated and **not** adopted to avoid GPL-3.0 copyleft obligations and multi-MB WASM bundles. |
-| `react`, `react-dom`, `vite`, `vitest`, `eslint`, `ws` | MIT | Runtime / Dev | Standard permissive licenses. |
+| `react`, `react-dom`, `vite`, `vitest`, `eslint`, `ws`, `@vercel/analytics` | MIT | Runtime / Dev | Standard permissive licenses (`@vercel/analytics@2.0.1` tracks anonymous page views on Vercel). |
 | `chess.js` (`1.4.0`) | BSD-2-Clause | Tests only | Used strictly for differential cross-checking in `packages/engine/tests`. |
 | Opening book (`magnusBookData.ts`) | Public factual game records | `packages/engine` | Distilled from 1,196 public unannotated games of `magnuscarlsen` via the Chess.com public API (Feb–Dec 2026); no commentary/annotations included. |
 | `typescript` (`6.0.3`) | Apache-2.0 | Dev | Pinned to `<6.1.0` for `typescript-eslint@8.77.0` peer compatibility. |
